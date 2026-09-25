@@ -12,10 +12,14 @@ public import Strata.Languages.Core
 
 /-! # The `verusIngest` command
 
-Reads Verus's VIR-SST logs, translates them to Strata Core, and runs Core's
+Reads one Verus VIR-SST log, translates it to Strata Core, and runs Core's
 verification pipeline. Defined as a `Command` so that it can be dispatched
 either by this package's own `StrataVerusIngest` executable or by a unified
 `strata` binary, exactly as `StrataPython.Cli` does.
+
+One log in, one verification problem out. Verus emits a log per verified
+module, so a callee declared in a different module is not in scope here and
+falls back to a contract-free stub.
 
 Exit codes follow the shared scheme in `Strata.Cli.Framework`:
 
@@ -102,39 +106,31 @@ private def parseArch (pflags : ParsedFlags) : IO (List Nat) :=
   | some other =>
     exitUserError s!"--arch expects 32, 64, or both, got {other}"
 
-/-- Read and merge every requested module log. -/
-private def ingestFiles (files : List String) :
+/-- Read one module log. -/
+private def ingestFile (file : String) :
     IO (Sst.Krate × List (String × String)) := do
-  let mut k : Sst.Krate := {}
-  let mut skipped : List (String × String) := []
-  for file in files do
-    let contents ← try IO.FS.readFile file
-      catch e => exitUserError s!"cannot read {file}: {e}"
-    match Reader.krateLenient contents with
-    | .ok (k', skipped') =>
-      k := k.merge k'
-      skipped := skipped ++ skipped'
-    | .error e =>
-      -- A hard reader error means the file is not an SST log at all (the
-      -- S-expressions did not parse); per-node fragment gaps are collected
-      -- in `skipped` instead.
-      exitUserError s!"{file} is not a readable SST log: {e}"
-  -- `krateLenient` only hard-errors when the S-expressions do not parse, and
-  -- plenty of non-SST text parses as S-expressions while declaring nothing.
-  -- Verus emits at least the unit tuple's datatype for any module, so an
-  -- entirely empty ingest means the wrong file was passed.
-  if k.datatypes.isEmpty && k.functions.isEmpty then
-    exitUserError s!"no SST declarations found in {", ".intercalate files}; \
-      is this a `verus --log vir-sst` log?"
-  return (k, skipped)
+  let contents ← try IO.FS.readFile file
+    catch e => exitUserError s!"cannot read {file}: {e}"
+  match Reader.krateLenient contents with
+  | .error e =>
+    -- A hard reader error means the file is not an SST log at all (the
+    -- S-expressions did not parse); per-node fragment gaps are collected
+    -- in `skipped` instead.
+    exitUserError s!"{file} is not a readable SST log: {e}"
+  | .ok (k, skipped) =>
+    -- `krateLenient` only hard-errors when the S-expressions do not parse,
+    -- and plenty of non-SST text parses as S-expressions while declaring
+    -- nothing. Verus emits at least the unit tuple's datatype for any
+    -- module, so an entirely empty ingest means the wrong file was passed.
+    if k.datatypes.isEmpty && k.functions.isEmpty then
+      exitUserError s!"no SST declarations found in {file}; is this a \
+        `verus --log vir-sst` log?"
+    return (k, skipped)
 
 def verusIngestCommand : _root_.Command where
   name := "verusIngest"
   args := ["file"]
   flags := [
-    { name := "module",
-      help := "An additional <module>-sst.vir to merge in. Repeatable. Verus emits one log per verified module, and cross-module references are by path, so a caller's module and its callees' modules combine into one verification problem. A callee with no declaration in any ingested file gets a contract-free stub, which is sound but imprecise.",
-      takesArg := .repeat "file" },
     { name := "only",
       help := "Restrict ingestion to functions whose path starts with this prefix (e.g. crate::), silencing skip notes for everything else. A skipped in-scope function then becomes a hard failure: the requested set must be the verified set.",
       takesArg := .arg "prefix" },
@@ -155,15 +151,14 @@ def verusIngestCommand : _root_.Command where
       help := s!"SMT solver executable (default: {Core.defaultSolver}).",
       takesArg := .arg "name" }
   ]
-  help := "Verify Rust/Verus code from Verus's VIR-SST logs. Ingests one or more <module>-sst.vir files as emitted by `verus --log vir-sst`, translates them to Strata Core, runs Core's verification pipeline, and reports the outcome of every proof obligation. Note that SST is built during verification, so a Verus run with --no-verify emits no log at all. Ingestion is lenient at the node level: a real emission carries the broadcast lemmas pulled in from vstd, and nodes outside the ingested fragment are skipped with a note rather than aborting. See docs/VerusFrontend.md for the architecture and the supported fragment."
+  help := "Verify Rust/Verus code from one Verus VIR-SST log. Ingests a single <module>-sst.vir as emitted by `verus --log vir-sst`, translates it to Strata Core, runs Core's verification pipeline, and reports the outcome of every proof obligation. Note that SST is built during verification, so a Verus run with --no-verify emits no log at all. Verus emits one log per verified module and references callees by path, so a callee declared in another module -- anything in vstd, and any sibling module -- gets a contract-free stub: sound, but too imprecise to prove much about such a call. Ingestion is lenient at the node level: a real emission carries the broadcast lemmas pulled in from vstd, and nodes outside the ingested fragment are skipped with a note rather than aborting. See docs/VerusFrontend.md for the architecture and the supported fragment."
   callback := fun v pflags => do
-    let files := v[0] :: (pflags.getRepeated "module").toList
     let only? := pflags.getString "only"
     let vcDir? := pflags.getString "vc-dir"
     let solver := (pflags.getString "solver").getD Core.defaultSolver
     let emitCore? := pflags.getString "emit-core"
     let widths ← parseArch pflags
-    let (k, skipped) ← ingestFiles files
+    let (k, skipped) ← ingestFile v[0]
     let keep (name : String) : Bool :=
       match only? with
       | some p => p.isPrefixOf name

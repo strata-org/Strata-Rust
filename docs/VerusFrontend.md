@@ -94,9 +94,9 @@ The output goes to the log directory (`--log-dir <dir>`, default
 `<module>-sst.vir`; the crate root's module is `root`, so a
 single-module crate yields `root-sst.vir`.
 
-From there, pass every module's file to `StrataVerusIngest` (they are merged)
-so that cross-module callees arrive declared rather than stubbed: the first
-log positionally, the rest as `--module <file>`.
+`StrataVerusIngest` takes **one** of those files. A callee declared in a
+different module is therefore not in scope, and falls back to a
+contract-free stub (see below).
 
 Note: Do **not** pass `--log vir-option=...`: the reader parses the default
 (verbose) rendering, which carries source spans (`(@ "…" x)`) and a type
@@ -107,11 +107,14 @@ Two caveats:
 1. **The log directory is deleted and recreated on every verus
    invocation.** Each crate of a multi-crate build therefore needs its own
    `--log-dir`, or later crates clobber earlier logs.
-2. **Cross-crate references appear as paths, not inlined definitions.** A
-   call into `vstd` or a sibling crate references the callee by path; the
-   callee's own SST lives in *that* crate's log. Ingesting a multi-crate
-   project means passing every log file, which the reader merges; anything
-   still undeclared falls back to a contract-free stub.
+2. **Cross-module and cross-crate references appear as paths, not inlined
+   definitions.** A call into `vstd`, a sibling crate, or merely a sibling
+   *module* references the callee by path, and the callee's own SST lives in
+   that other log. Since only one log is ingested, every such callee gets a
+   contract-free stub. That is sound — the stub promises nothing — but a
+   caller whose proof depends on the callee's contract will not verify. In
+   practice this bounds the tool to functions whose obligations are settled
+   within their own module.
 
 ## Ingesting into Strata
 
@@ -135,18 +138,13 @@ The command:
 
 ```
 lake exe StrataVerusIngest [--parse-only] [--print-sst] [--only PREFIX] \
-  [--arch 32|64|both] [--solver NAME] path/to/root-sst.vir \
-  [--module path/to/other-sst.vir ...]
+  [--arch 32|64|both] [--solver NAME] path/to/root-sst.vir
 ```
 
-It ingests the files (merging them), prints the module's datatypes and
-function interfaces, and (without `--parse-only`) verifies every function
-through the pipeline, reporting each proof obligation. `--emit-core PATH`
-writes the translated Core surface text instead of verifying.
-
-Note the shape: the first log is a positional argument and every *further*
-log goes through a repeatable `--module`. The framework's `Command` takes a
-fixed number of positionals, so a variadic tail is not expressible.
+It ingests the one log, prints the module's datatypes and function
+interfaces, and (without `--parse-only`) verifies every function through the
+pipeline, reporting each proof obligation. `--emit-core PATH` writes the
+translated Core surface text instead of verifying.
 
 ### Exit codes
 

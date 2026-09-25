@@ -459,17 +459,4 @@ structure Krate where
   functions : List Function := []
   deriving Repr, Inhabited
 
-/-- Merge two ingested modules. Verus emits one `<module>-sst.vir` per
-    verified module, so a whole-crate run is per-file parse + merge.
-    Later modules win on name collisions; within one build a path never
-    legitimately resolves to two different declarations, so a collision
-    only arises from re-ingesting the same module. -/
-def Krate.merge (a b : Krate) : Krate :=
-  { datatypes :=
-      a.datatypes.filter (fun d => !b.datatypes.any (·.name == d.name))
-        ++ b.datatypes,
-    functions :=
-      a.functions.filter (fun f => !b.functions.any (·.name == f.name))
-        ++ b.functions }
-
 end Strata.Verus.Sst
