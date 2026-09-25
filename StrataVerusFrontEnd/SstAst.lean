@@ -22,6 +22,7 @@ In SST:
   arrives as a literal `Assert (HasType (Int (U 32)) e)` rather than being
   an implicit precondition of an arithmetic node. (Arithmetic functions are
   all unbounded.)
+  However, `Call` nodes must still be elaborated into their contracts.
 - **every local is declared** with its type and kind (`local_decls`), so
   declarations need not be recovered from the shape of a body. There is no
   scoping of local variables.
@@ -29,16 +30,9 @@ In SST:
   postconditions arrive both caller-facing (`decl.enss`) and
   callee-facing (`post_condition.ens_exps`, checked at each `Return`).
 
-The trade-off: an SST log covers only the module Verus was verifying, so
-callees from other modules/crates (`vstd`) have no declaration in the log
-(see `SstToCore`'s undeclared-callee stubs).
-
-Constructors mirror their `sst.rs` counterparts by name, the fragment is
-deliberately small, and anything outside it becomes a descriptive reader
-error rather than a silent drop. The leaf vocabulary (`Mode`, `IntRange`,
-`Typ`, `Constant`, `Datatype`) lives in `Strata.Verus` rather than
-`Strata.Verus.Sst` because it is plain `vir::ast`, shared by every VIR
-stage: SST reuses those types unchanged.
+We aim to keep the definitions here close to the ones used in Verus itself
+(most from `vir/src/sst.rs`, and a few from `vir/src/ast.rs`).
+This keeps the SstReader process simple and foolproof.
 -/
 
 public section
@@ -56,7 +50,10 @@ structure VirSpan where
   span : String := ""
   deriving Repr, Inhabited, BEq
 
-/-- `vir::ast::Mode`. -/
+/-- `vir::ast::Mode`.
+Functions with mode `spec` will lower to pure functions in Core;
+functions with mode `proof` or `exec` will lower to procedures in Core.
+-/
 inductive Mode where
   | spec | proof | exec
   deriving Repr, Inhabited, BEq, DecidableEq
@@ -151,7 +148,9 @@ inductive CallFun where
       is kept when present: it is the one with a declaration. -/
   | fn (path : String)
   /-- `CallFun::Recursive` — the recursive copy of a function's own
-      symbol, used inside its own definition. -/
+      symbol, used inside its own definition.
+      TODO: I think we won't use this.
+  -/
   | recursive (path : String)
   /-- `CallFun::InternalFun` — closure req/ens, decrease-height checks,
       invariant masks. Named so errors can identify them. -/
