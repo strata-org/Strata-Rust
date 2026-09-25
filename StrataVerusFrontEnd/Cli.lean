@@ -31,17 +31,7 @@ Exit codes follow the shared scheme in `Strata.Cli.Framework`:
 | 3    | a broken invariant in the translation, or a verifier crash       |
 | 4    | a construct outside the ingested fragment                        |
 
-The 3-versus-4 distinction is the one that takes care. An SST node the
-reader cannot ingest, or a construct the translation refuses, is a *known
-limitation*: the fragment does not cover it yet and the input is fine. A
-violated internal invariant — a field that its datatype does not declare,
-a call target that should have been a procedure — is a *bug here*.
-
-The translation draws that line itself: `ToCore.Err` is
-`unsupported`-or-`internal`, and `translationErrorExit` maps the two
-constructors onto codes 4 and 3. Classifying a new refusal is therefore a
-decision made at the `.error` site, where the context is, and the compiler
-insists that one be made. -/
+-/
 
 public section
 

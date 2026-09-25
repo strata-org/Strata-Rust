@@ -146,6 +146,11 @@ interfaces, and (without `--parse-only`) verifies every function through the
 pipeline, reporting each proof obligation. `--emit-core PATH` writes the
 translated Core surface text instead of verifying.
 
+`StrataVerusFrontEndTest/SstToCoreTest.lean` pins the translated Core
+interface of a checked-in real emission, and
+`StrataVerusFrontEndTestExtra/SstFixtureVerifyTest.lean` discharges its
+obligations end to end. See *Keeping the fixtures in sync*.
+
 ### Exit codes
 
 These are the shared codes from `Strata.Cli.Framework`, so a caller can
@@ -159,43 +164,6 @@ tell "your code is wrong" from "this tool cannot do it yet":
 | 3 | internal error | a broken invariant in the translation, an SMT encoding failure, or a solver crash |
 | 4 | known limitation | a construct outside the ingested fragment |
 
-The 3-versus-4 line is the one that matters. A node the reader has no case
-for, or a construct the translation refuses, means *the fragment does not
-reach that far* — the input is fine (4). A violated internal invariant, such
-as a write to a field its variant does not declare, means *the bug is here*
-(3). An SMT encoding failure or a solver crash is also 3: it says nothing
-about the code under analysis, so it must not be reported as a failure
-found. A solver *timeout* is counted as unproved (2) instead, because
-treating it as a pass would let a slow obligation vanish from the verdict.
-
-The translation states the category itself. `ToCore.krate` and everything
-under it return `Except ToCore.Err`, where
-
-```lean
-inductive Err where
-  | unsupported (msg : String)   -- a fragment limit; exit 4
-  | internal (msg : String)      -- a bug here; exit 3
-```
-
-and `Cli.translationErrorExit` is a total match over those two
-constructors. So **adding a refusal forces the classification to be made at
-the `.error` site**, where the surrounding context makes it obvious, instead
-of being inferred later from the wording. `Err.withContext` attributes an
-error to an enclosing declaration (`crate::f: …`) without flattening it to
-a string, which is what used to lose the category; `ToString Err` renders
-the category for diagnostics that carry no label of their own.
-
-For debugging the front-end itself there is one dump per stage:
-`--print-sst` prints the ingested `Sst.Krate` (after `--only` pruning)
-before any translation runs, and `--emit-core PATH` prints what the
-translation made of it. Between them they localize a problem to the reader
-or to the translation. Pair `--print-sst` with `--parse-only` to dump
-without needing a solver.
-
-`StrataVerusFrontEndTest/SstToCoreTest.lean` pins the translated Core
-interface of a checked-in real emission, and
-`StrataVerusFrontEndTestExtra/SstFixtureVerifyTest.lean` discharges its
-obligations end to end. See *Keeping the fixtures in sync*.
 
 ## The supported fragment (currently)
 

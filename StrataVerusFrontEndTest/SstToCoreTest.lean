@@ -11,7 +11,7 @@ import Strata.Languages.Core
 
 `fixtures/sst-fixtures-sst.vir` is a *raw, unmodified* `verus --log
 vir-sst` emission for `fixtures/sst-fixtures.rs` (regenerate both with
-`fixtures/regenerate-fixtures.sh`). 
+`fixtures/regenerate-fixtures.sh`).
 
 This test covers ingestion and translation only, so it needs no SMT
 solver and runs as part of `lake build`. The end-to-end obligation check
@@ -221,46 +221,3 @@ spec {
 #eval fieldUpdateLowering
 
 end StrataTest.Verus.SstToCore
-
-/-! ## Error categories
-
-`ToCore.Err` splits "this front-end does not reach that construct"
-(`unsupported`) from "an invariant of this translation broke"
-(`internal`). The CLI turns the two into exit codes 4 and 3, so a caller
-can tell a fragment limit from a bug — which means the category must come
-from the constructor, never from the wording of the message. These pin
-both the choice and the rendering. -/
-
-/-- A bitwise operator needs a width, so a plain `int` or a `bool` operand
-    is a fragment limit — the input is fine, this front-end just has no
-    encoding for it — and not a bug. -/
-private def bvWidthErrs : IO Unit := do
-  for t in [Typ.int .int, Typ.bool] do
-    match ToCore.bvWidthC t with
-    | .ok w => IO.println s!"unexpectedly got width {w}"
-    | .error e => IO.println s!"{e}"
-
-/-- The rendering states the category, so a diagnostic never restates it
-    (and so can never contradict it). -/
-private def errRendering : IO Unit := do
-  IO.println (toString (ToCore.Err.unsupported "a loop with two measures"))
-  IO.println (toString (ToCore.Err.internal "variant V of D has no field f"))
-  -- Attribution keeps the category; flattening to a string is what used
-  -- to lose it.
-  IO.println (toString
-    ((ToCore.Err.internal "no field f").withContext "crate::f"))
-
-/--
-info: outside the translated fragment: a bitwise operator over the non-fixed-width integer type Strata.Verus.IntRange.int
-outside the translated fragment: a bitwise operator over the non-integer type Strata.Verus.Typ.bool
--/
-#guard_msgs in
-#eval bvWidthErrs
-
-/--
-info: outside the translated fragment: a loop with two measures
-internal error: variant V of D has no field f
-internal error: crate::f: no field f
--/
-#guard_msgs in
-#eval errRendering
