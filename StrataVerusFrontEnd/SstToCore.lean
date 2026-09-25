@@ -98,7 +98,7 @@ def selectorRef (dt variant field : String) : String :=
   s!"{sanitize dt}..{fieldName variant field}!"
 
 /-- Substitute type parameters in a VIR type. -/
-partial def substTyp (θ : List (String × Typ)) : Typ → Typ
+def substTyp (θ : List (String × Typ)) : Typ → Typ
   | .typParam n => ((θ.lookup n).getD (.typParam n))
   | .datatype dt args => .datatype dt (args.map (substTyp θ))
   | .decorate d inner => .decorate d (substTyp θ inner)
@@ -108,9 +108,9 @@ partial def substTyp (θ : List (String × Typ)) : Typ → Typ
   | t => t
 
 /-- Is a VIR type free of type parameters? -/
-partial def typGround : Typ → Bool
+def typGround : Typ → Bool
   | .typParam _ => false
-  | .datatype _ args => args.all typGround
+  | .datatype _ args => args.attach.all fun ⟨a, _⟩ => typGround a
   | .slice elem => typGround elem
   | .decorate _ inner => typGround inner
   | .boxed inner => typGround inner
@@ -372,7 +372,7 @@ def slicePrim (fn : String) (args : List Core.Expression.Expr) :
     with their core; a `&mut T` is the pair datatype. (`VirToCore.typ`
     refuses `&mut` outside parameter position, which is the difference
     that makes this a separate function rather than a reuse.) -/
-partial def typ : Typ → Except Err LMonoTy
+def typ : Typ → Except Err LMonoTy
   | .bool => .ok (.tcons "bool" [])
   | .int _ => .ok (.tcons "int" [])
   | .decorate _ t | .boxed t => typ t
@@ -411,9 +411,9 @@ def datatypeDef (d : Datatype) : Except Err Core.TypeDecl := do
       {d.variants.length} variant(s)")
 
 /-- Does any of these types mention a `&mut`? Gates the declaration. -/
-partial def usesMutRef : Typ → Bool
+def usesMutRef : Typ → Bool
   | .mutRef _ => true
-  | .datatype _ args => args.any usesMutRef
+  | .datatype _ args => args.attach.any fun ⟨a, _⟩ => usesMutRef a
   | .slice elem => usesMutRef elem
   | .decorate _ t | .boxed t => usesMutRef t
   | _ => false
@@ -428,7 +428,7 @@ def signedWrap (iv : Core.Expression.Expr) (b : Nat) : Core.Expression.Expr :=
     (numBin .Sub r (.intConst () m))
 
 /-- The type parameters a type mentions. -/
-partial def typParamsOf : Typ → List String
+def typParamsOf : Typ → List String
   | .typParam n => [n]
   | .datatype _ args => args.flatMap typParamsOf
   | .decorate _ t | .boxed t | .mutRef t | .slice t => typParamsOf t
@@ -463,18 +463,20 @@ def mkQuant (qk : Lambda.QuantifierKind) (binders : List (String × LMonoTy))
     projections, and everything else is unconstrained here (a datatype's
     field ranges come from `dtInvariantAxioms` instead). Shared by
     `HasType` and the range preconditions on parameters. -/
-partial def typInvOf (ab : Nat) : Typ → Core.Expression.Expr →
+def typInvOf (ab : Nat) : Typ → Core.Expression.Expr →
     Core.Expression.Expr
-  | t, e =>
-    match t.core with
-    | .int r => (rangeCond ab r e).getD (.true ())
-    | .mutRef inner =>
-      -- Both projections satisfy the referent's invariant: the current
-      -- value by Rust's typing, and the prophecy because it *is* the final
-      -- value of a well-typed place.
-      bin (.bool .And) (typInvOf ab inner (mutRefCur e))
-        (typInvOf ab inner (mutRefFut e))
-    | _ => .true ()
+  -- Matching `t`'s own constructors, with the two decoration wrappers
+  -- stripped here, rather than matching `t.core`: the result is the same,
+  -- but the recursion is then structural, so this needs no `partial`.
+  | .decorate _ inner, e | .boxed inner, e => typInvOf ab inner e
+  | .int r, e => (rangeCond ab r e).getD (.true ())
+  | .mutRef inner, e =>
+    -- Both projections satisfy the referent's invariant: the current
+    -- value by Rust's typing, and the prophecy because it *is* the final
+    -- value of a well-typed place.
+    bin (.bool .And) (typInvOf ab inner (mutRefCur e))
+      (typInvOf ab inner (mutRefFut e))
+  | _, _ => .true ()
 
 /-- The type invariant of `t` at `e`, expanded *through datatype fields*.
 
@@ -495,7 +497,7 @@ partial def typInvOf (ab : Nat) : Typ → Core.Expression.Expr →
 
     `fuel` bounds the expansion so that a recursive datatype terminates;
     stopping early only loses facts. -/
-partial def typInvDeep (ab : Nat) (dts : String → Option Datatype)
+def typInvDeep (ab : Nat) (dts : String → Option Datatype)
     (fuel : Nat) (t : Typ) (e : Core.Expression.Expr) :
     Core.Expression.Expr :=
   let conj := fun (a b : Core.Expression.Expr) =>
@@ -503,7 +505,12 @@ partial def typInvDeep (ab : Nat) (dts : String → Option Datatype)
     | .const _ _, x => x                     -- drop a `true` conjunct
     | x, .const _ _ => x
     | a, b => bin (.bool .And) a b
-  match t.core with
+  -- Matching `t` with the decoration wrappers stripped here rather than
+  -- matching `t.core`, so the recursion is visibly on `t` (see
+  -- `typInvOf`). The measure is lexicographic: a decoration or a `&mut`
+  -- shrinks the type at fixed fuel, a datatype field spends fuel.
+  match t with
+  | .decorate _ inner | .boxed inner => typInvDeep ab dts fuel inner e
   | .int r => (rangeCond ab r e).getD (.true ())
   | .mutRef inner =>
     conj (typInvDeep ab dts fuel inner (mutRefCur e))
@@ -525,12 +532,13 @@ partial def typInvDeep (ab : Nat) (dts : String → Option Datatype)
             (.ite () (callFn (testerRef path v.name) [e]) flds (.true ()))) (.true ())
     | _, _ => .true ()
   | _ => .true ()
+termination_by (fuel, t)
 
 mutual
 
 /-- Translate an SST expression.
     `ab` is the architecture word width (for `usize`/`isize` clips). -/
-partial def expr (ab : Nat) (env : TEnv) (cur : VarPos) :
+def expr (ab : Nat) (env : TEnv) (cur : VarPos) :
     Exp → Except Err Core.Expression.Expr
   | e@(.mk _ _ x) =>
     match x with
@@ -555,7 +563,7 @@ partial def expr (ab : Nat) (env : TEnv) (cur : VarPos) :
       -- SST emits constructor arguments in field-declaration order,
       -- which is the order Core's generated constructor expects.
       .ok (callFn (ctorName dt variant)
-        (← exprs ab env cur (args.map (·.2))))
+        (← exprsPairs ab env cur args))
     | .unary op a => unary ab env cur op a
     | .unaryOpr op a => unaryOpr ab env cur op a
     | .binary op l r => do
@@ -604,10 +612,7 @@ partial def expr (ab : Nat) (env : TEnv) (cur : VarPos) :
         match bs.lookup v with
         | some bound => some bound.typ
         | none => env v
-      let mut acc ← expr ab env' cur body
-      for (n, v) in bs.reverse do
-        acc := mkLet n (← typ v.typ) (← expr ab env cur v) acc
-      return acc
+      mkLets ab env cur bs (← expr ab env' cur body)
     | .quant k bs body => do
       let binders ← bs.mapM fun (n, t) => do return (n, ← typ t)
       let env' : TEnv := fun v =>
@@ -618,15 +623,37 @@ partial def expr (ab : Nat) (env : TEnv) (cur : VarPos) :
         binders body'
 
 /-- Translate an expression list left to right. -/
-partial def exprs (ab : Nat) (env : TEnv) (cur : VarPos) :
+def exprs (ab : Nat) (env : TEnv) (cur : VarPos) :
     List Exp → Except Err (List Core.Expression.Expr)
   | [] => pure []
   | e :: es => do
     let n ← expr ab env cur e
     return n :: (← exprs ab env cur es)
 
+/-- `exprs` over a named-field payload (`ctor` fields). Written as an
+    explicit recursion because recursing through the pair's `.2` under a
+    list combinator leaves a termination goal `attach` does not close. -/
+def exprsPairs (ab : Nat) (env : TEnv) (cur : VarPos) :
+    List (String × Exp) → Except Err (List Core.Expression.Expr)
+  | [] => pure []
+  | (_, e) :: es => do
+    let n ← expr ab env cur e
+    return n :: (← exprsPairs ab env cur es)
+
+/-- Wrap `body` in `bs`'s binders, the head of `bs` outermost, which is
+    the nesting `sst::BndX::Let` means. The binder *values* are translated
+    in `env`, not in the extended environment: SST names are unique, so a
+    later value cannot capture an earlier binder. -/
+def mkLets (ab : Nat) (env : TEnv) (cur : VarPos) :
+    List (String × Exp) → Core.Expression.Expr →
+    Except Err Core.Expression.Expr
+  | [], body => pure body
+  | (n, v) :: rest, body => do
+    let inner ← mkLets ab env cur rest body
+    return mkLet n (← typ v.typ) (← expr ab env cur v) inner
+
 /-- `ast::UnaryOp` applied to its operand. -/
-partial def unary (ab : Nat) (env : TEnv) (cur : VarPos) (op : UnOp) (a : Exp) :
+def unary (ab : Nat) (env : TEnv) (cur : VarPos) (op : UnOp) (a : Exp) :
     Except Err Core.Expression.Expr := do
   match op with
   | .not => return un (.bool .Not) (← expr ab env cur a)
@@ -661,7 +688,7 @@ partial def unary (ab : Nat) (env : TEnv) (cur : VarPos) (op : UnOp) (a : Exp) :
   | .length => return seqLength (← expr ab env cur a)
 
 /-- `ast::UnaryOpr` applied to its operand. -/
-partial def unaryOpr (ab : Nat) (env : TEnv) (cur : VarPos) (op : UnOpr)
+def unaryOpr (ab : Nat) (env : TEnv) (cur : VarPos) (op : UnOpr)
     (a : Exp) : Except Err Core.Expression.Expr := do
   match op with
   | .isVariant dt v => return callFn (testerRef dt v) [← expr ab env cur a]
@@ -678,7 +705,7 @@ partial def unaryOpr (ab : Nat) (env : TEnv) (cur : VarPos) (op : UnOpr)
     type whose invariant this encoding does not model is refused rather
     than weakened to `true`: a weakened *assert* would silently stop
     checking an obligation. -/
-partial def hasTypeCond (ab : Nat) (env : TEnv) (cur : VarPos) (t : Typ)
+def hasTypeCond (ab : Nat) (env : TEnv) (cur : VarPos) (t : Typ)
     (a : Exp) : Except Err Core.Expression.Expr := do
   match t.core with
   | .int _ | .bool | .mutRef _ => return typInvOf ab t (← expr ab env cur a)
@@ -690,7 +717,7 @@ partial def hasTypeCond (ab : Nat) (env : TEnv) (cur : VarPos) (t : Typ)
     value" — the statement that fulfills the prophecy when the borrow
     expires. For a type with no mutable references it is trivially
     true. -/
-partial def hasResolvedCond (ab : Nat) (env : TEnv) (cur : VarPos) (t : Typ)
+def hasResolvedCond (ab : Nat) (env : TEnv) (cur : VarPos) (t : Typ)
     (a : Exp) : Except Err Core.Expression.Expr := do
   match t.core with
   | .mutRef _ =>
@@ -706,7 +733,7 @@ end
     body: `Assume`s are what the query may take for granted, `Assert`s
     are what it must prove. Any other statement means the query is not a
     pure implication and cannot be moved into its own procedure. -/
-partial def queryParts : Stm → Except Err (List Exp × List Exp)
+def queryParts : Stm → Except Err (List Exp × List Exp)
   | .mk _ x =>
     match x with
     | .assume e => .ok ([e], [])
@@ -722,7 +749,7 @@ partial def queryParts : Stm → Except Err (List Exp × List Exp)
 /-- The variables a statement writes: assignment targets and call
     destinations. A write through `*p` names `p` (its running current is
     what changes). -/
-partial def assignedInStm : Stm → List String
+def assignedInStm : Stm → List String
   | .mk _ x =>
     match x with
     | .assign lhs _ => [lhs.place.root]
@@ -731,11 +758,13 @@ partial def assignedInStm : Stm → List String
       | some d => [d.place.root]
       | none => []
     | .ret _ _ => []
-    | .block ss => ss.flatMap assignedInStm
-    | .ite _ t e => assignedInStm t ++ (e.map assignedInStm).getD []
+    | .block ss => ss.attach.flatMap fun ⟨s, _⟩ => assignedInStm s
+    | .ite _ t e =>
+      assignedInStm t ++ (e.attach.map fun ⟨s, _⟩ => assignedInStm s).getD []
     | .deadEnd b => assignedInStm b
     | .assertQuery _ _ b => assignedInStm b
-    | .loop pre _ b _ _ _ => pre.flatMap assignedInStm ++ assignedInStm b
+    | .loop pre _ b _ _ _ =>
+      (pre.attach.flatMap fun ⟨s, _⟩ => assignedInStm s) ++ assignedInStm b
     | _ => []
 
 /-! ## Statements -/
@@ -774,7 +803,7 @@ but no field updater. -/
 
 /-- The r-value of an l-value path. `Ctx.cur` renders the root, so inside a
     body a mutable parameter reads its running copy. -/
-partial def placeRead (c : Ctx) :
+def placeRead (c : Ctx) :
     Place → Except Err Core.Expression.Expr
   | .local v => .ok (.fvar () (c.cur v) none)
   | .deref base => do return mutRefCur (← placeRead c base)
@@ -796,7 +825,7 @@ partial def placeRead (c : Ctx) :
     that variant: Rust's typing guarantees it for a struct field, and for
     an enum accessor Verus attaches a variant check whose
     soundness-relevant `Union` form the reader refuses. -/
-partial def placeWrite (c : Ctx) :
+def placeWrite (c : Ctx) :
     Place → Core.Expression.Expr →
     Except Err (Core.CoreIdent × Core.Expression.Expr)
   | .local v, val => .ok (c.cur v, val)
@@ -829,7 +858,7 @@ partial def placeWrite (c : Ctx) :
 mutual
 
 /-- Translate an SST statement to Core statements. -/
-partial def stm (c : Ctx) : Stm → Except Err (List Core.Statement)
+def stm (c : Ctx) : Stm → Except Err (List Core.Statement)
   | .mk sp x =>
     let md := mdOf sp
     let ex := expr c.ab c.env c.cur
@@ -945,14 +974,14 @@ partial def stm (c : Ctx) : Stm → Except Err (List Core.Statement)
 
 /-- Translate a statement list (mutual with `stm` for structural
     termination). -/
-partial def stms (c : Ctx) : List Stm → Except Err (List Core.Statement)
+def stms (c : Ctx) : List Stm → Except Err (List Core.Statement)
   | [] => pure []
   | s :: ss => do
     let cs ← stm c s
     return cs ++ (← stms c ss)
 
 /-- `StmX::Assign`. A `&mut`-typed assignment moves both projections. -/
-partial def assign (c : Ctx) (md : Imperative.MetaData Core.Expression)
+def assign (c : Ctx) (md : Imperative.MetaData Core.Expression)
     (lhs : Dest) (rhs : Exp) : Except Err (List Core.Statement) := do
   let val ← expr c.ab c.env c.cur rhs
   let (root, whole) ← placeWrite c lhs.place val
@@ -969,69 +998,86 @@ bitwise operators are used. -/
 mutual
 
 /-- Spec-function applications with their type arguments. -/
-partial def callsInExp : Exp → List (String × List Typ × List Typ × Typ)
+def callsInExp : Exp → List (String × List Typ × List Typ × Typ)
   | .mk _ ty x =>
     match x with
     | .call fn tys args =>
-      (fn.path, tys, args.map (·.typ), ty) :: args.flatMap callsInExp
-    | .ctor _ _ args => args.flatMap (fun a => callsInExp a.2)
+      (fn.path, tys, args.map (·.typ), ty) ::
+        (args.attach.flatMap fun ⟨a, _⟩ => callsInExp a)
+    | .ctor _ _ args => callsInExpPairs args
     | .unary _ e | .unaryOpr _ e | .loc e => callsInExp e
     | .binary _ l r | .binaryOpr _ l r => callsInExp l ++ callsInExp r
     | .ite a b c => callsInExp a ++ callsInExp b ++ callsInExp c
-    | .letBind bs b => bs.flatMap (fun bd => callsInExp bd.2) ++ callsInExp b
+    | .letBind bs b => callsInExpPairs bs ++ callsInExp b
     | .quant _ _ b => callsInExp b
     | _ => []
 
+/-- `callsInExp` over a named-field payload (`ctor` fields, `let`
+    binders). Written as an explicit recursion because recursing through
+    the pair's `.2` under a list combinator leaves a termination goal that
+    `attach` does not close. -/
+def callsInExpPairs :
+    List (String × Exp) → List (String × List Typ × List Typ × Typ)
+  | [] => []
+  | (_, e) :: rest => callsInExp e ++ callsInExpPairs rest
+
 /-- Exec/proof calls (`StmX::Call`) with their type arguments, argument
     types and result type (`none` for a unit-returning call). -/
-partial def callsInStm : Stm → List (String × List Typ × List Typ × Option Typ)
+def callsInStm : Stm → List (String × List Typ × List Typ × Option Typ)
   | .mk _ x =>
     match x with
     | .call fn tys args dest =>
       [(fn, tys, args.map (·.typ), dest.map (·.typ))]
-    | .block ss => ss.flatMap callsInStm
-    | .ite _ t e => callsInStm t ++ (e.map callsInStm).getD []
+    | .block ss => ss.attach.flatMap fun ⟨s, _⟩ => callsInStm s
+    | .ite _ t e =>
+      callsInStm t ++ (e.attach.map fun ⟨s, _⟩ => callsInStm s).getD []
     | .deadEnd b => callsInStm b
     | .assertQuery _ _ b => callsInStm b
-    | .loop pre _ b _ _ _ => pre.flatMap callsInStm ++ callsInStm b
+    | .loop pre _ b _ _ _ =>
+      (pre.attach.flatMap fun ⟨s, _⟩ => callsInStm s) ++ callsInStm b
     | _ => []
 
 /-- Spec-function applications anywhere inside a statement. -/
-partial def specCallsInStm : Stm → List (String × List Typ × List Typ × Typ)
+def specCallsInStm : Stm → List (String × List Typ × List Typ × Typ)
   | .mk _ x =>
     match x with
     | .assert e | .assume e => callsInExp e
     | .assign _ r => callsInExp r
-    | .ret r _ => (r.map callsInExp).getD []
-    | .call _ _ args _ => args.flatMap callsInExp
-    | .block ss => ss.flatMap specCallsInStm
+    | .ret r _ => (r.attach.map fun ⟨e, _⟩ => callsInExp e).getD []
+    | .call _ _ args _ => args.attach.flatMap fun ⟨a, _⟩ => callsInExp a
+    | .block ss => ss.attach.flatMap fun ⟨s, _⟩ => specCallsInStm s
     | .ite c t e =>
-      callsInExp c ++ specCallsInStm t ++ (e.map specCallsInStm).getD []
+      callsInExp c ++ specCallsInStm t ++
+        (e.attach.map fun ⟨s, _⟩ => specCallsInStm s).getD []
     | .deadEnd b => specCallsInStm b
     | .assertQuery _ _ b => specCallsInStm b
     | .loop pre cnd b invs decs _ =>
-      pre.flatMap specCallsInStm ++ (cnd.map callsInExp).getD [] ++
-      specCallsInStm b ++ invs.flatMap (fun i => callsInExp i.inv) ++
-      decs.flatMap callsInExp
+      (pre.attach.flatMap fun ⟨s, _⟩ => specCallsInStm s) ++
+      (cnd.attach.map fun ⟨e, _⟩ => callsInExp e).getD [] ++
+      specCallsInStm b ++
+      (invs.attach.flatMap fun ⟨i, _⟩ => callsInExp i.inv) ++
+      (decs.attach.flatMap fun ⟨e, _⟩ => callsInExp e)
     | .noop _ => []
 
 /-- Isolated queries inside a statement (bitvector flag, hypotheses,
     conclusions). -/
-partial def queriesInStm : Stm → List (Bool × List Exp × List Exp)
+def queriesInStm : Stm → List (Bool × List Exp × List Exp)
   | .mk _ x =>
     match x with
     | .assertQuery m _ b =>
       match queryParts b with
       | .ok (r, e) => [(m == .bitVector, r, e)]
       | .error _ => []
-    | .block ss => ss.flatMap queriesInStm
-    | .ite _ t e => queriesInStm t ++ (e.map queriesInStm).getD []
+    | .block ss => ss.attach.flatMap fun ⟨s, _⟩ => queriesInStm s
+    | .ite _ t e =>
+      queriesInStm t ++ (e.attach.map fun ⟨s, _⟩ => queriesInStm s).getD []
     | .deadEnd b => queriesInStm b
-    | .loop pre _ b _ _ _ => pre.flatMap queriesInStm ++ queriesInStm b
+    | .loop pre _ b _ _ _ =>
+      (pre.attach.flatMap fun ⟨s, _⟩ => queriesInStm s) ++ queriesInStm b
     | _ => []
 
 /-- Does an expression use an ambient bitwise operator? -/
-partial def usesBitsExp : Exp → Bool
+def usesBitsExp : Exp → Bool
   | .mk _ _ x =>
     match x with
     | .binary op l r =>
@@ -1042,14 +1088,19 @@ partial def usesBitsExp : Exp → Bool
     | .binaryOpr _ l r => usesBitsExp l || usesBitsExp r
     | .unary _ e | .unaryOpr _ e | .loc e => usesBitsExp e
     | .ite a b c => usesBitsExp a || usesBitsExp b || usesBitsExp c
-    | .call _ _ args => args.any usesBitsExp
-    | .ctor _ _ args => args.any (usesBitsExp ·.2)
-    | .letBind bs b => bs.any (usesBitsExp ·.2) || usesBitsExp b
+    | .call _ _ args => args.attach.any fun ⟨a, _⟩ => usesBitsExp a
+    | .ctor _ _ args => usesBitsExpPairs args
+    | .letBind bs b => usesBitsExpPairs bs || usesBitsExp b
     | .quant _ _ b => usesBitsExp b
     | _ => false
 
+/-- `usesBitsExp` over a named-field payload (see `callsInExpPairs`). -/
+def usesBitsExpPairs : List (String × Exp) → Bool
+  | [] => false
+  | (_, e) :: rest => usesBitsExp e || usesBitsExpPairs rest
+
 /-- Which extensional-equality depths an expression uses. -/
-partial def extEqsInExp : Exp → List Bool
+def extEqsInExp : Exp → List Bool
   | .mk _ _ x =>
     match x with
     | .binaryOpr (.extEq deep _) l r =>
@@ -1057,44 +1108,53 @@ partial def extEqsInExp : Exp → List Bool
     | .binary _ l r => extEqsInExp l ++ extEqsInExp r
     | .unary _ e | .unaryOpr _ e | .loc e => extEqsInExp e
     | .ite a b c => extEqsInExp a ++ extEqsInExp b ++ extEqsInExp c
-    | .call _ _ args => args.flatMap extEqsInExp
-    | .ctor _ _ args => args.flatMap (extEqsInExp ·.2)
-    | .letBind bs b => bs.flatMap (extEqsInExp ·.2) ++ extEqsInExp b
+    | .call _ _ args => args.attach.flatMap fun ⟨a, _⟩ => extEqsInExp a
+    | .ctor _ _ args => extEqsInExpPairs args
+    | .letBind bs b => extEqsInExpPairs bs ++ extEqsInExp b
     | .quant _ _ b => extEqsInExp b
     | _ => []
 
+/-- `extEqsInExp` over a named-field payload (see `callsInExpPairs`). -/
+def extEqsInExpPairs : List (String × Exp) → List Bool
+  | [] => []
+  | (_, e) :: rest => extEqsInExp e ++ extEqsInExpPairs rest
+
 /-- Does a statement use an ambient bitwise operator? -/
-partial def usesBitsStm : Stm → Bool
+def usesBitsStm : Stm → Bool
   | .mk _ x =>
     match x with
     | .assert e | .assume e => usesBitsExp e
     | .assign _ r => usesBitsExp r
-    | .ret r _ => (r.map usesBitsExp).getD false
-    | .call _ _ args _ => args.any usesBitsExp
-    | .block ss => ss.any usesBitsStm
+    | .ret r _ => (r.attach.map fun ⟨e, _⟩ => usesBitsExp e).getD false
+    | .call _ _ args _ => args.attach.any fun ⟨a, _⟩ => usesBitsExp a
+    | .block ss => ss.attach.any fun ⟨s, _⟩ => usesBitsStm s
     | .ite c t e =>
-      usesBitsExp c || usesBitsStm t || (e.map usesBitsStm).getD false
+      usesBitsExp c || usesBitsStm t ||
+        (e.attach.map fun ⟨s, _⟩ => usesBitsStm s).getD false
     | .deadEnd b => usesBitsStm b
     | .assertQuery _ _ b => usesBitsStm b
     | .loop pre cnd b invs decs _ =>
-      pre.any usesBitsStm || (cnd.map usesBitsExp).getD false ||
-      usesBitsStm b || invs.any (fun i => usesBitsExp i.inv) ||
-      decs.any usesBitsExp
+      (pre.attach.any fun ⟨s, _⟩ => usesBitsStm s) ||
+      (cnd.attach.map fun ⟨e, _⟩ => usesBitsExp e).getD false ||
+      usesBitsStm b ||
+      (invs.attach.any fun ⟨i, _⟩ => usesBitsExp i.inv) ||
+      (decs.attach.any fun ⟨e, _⟩ => usesBitsExp e)
     | .noop _ => false
 
 end
 
 /-- Which extensional-equality depths a statement uses. -/
-partial def extEqsInStm : Stm → List Bool
+def extEqsInStm : Stm → List Bool
   | .mk _ x =>
     match x with
     | .assert e | .assume e => extEqsInExp e
     | .assign _ r => extEqsInExp r
     | .ret r _ => (r.map extEqsInExp).getD []
     | .call _ _ args _ => args.flatMap extEqsInExp
-    | .block ss => ss.flatMap extEqsInStm
+    | .block ss => ss.attach.flatMap fun ⟨s, _⟩ => extEqsInStm s
     | .ite c t e =>
-      extEqsInExp c ++ extEqsInStm t ++ (e.map extEqsInStm).getD []
+      extEqsInExp c ++ extEqsInStm t ++
+        (e.attach.map fun ⟨s, _⟩ => extEqsInStm s).getD []
     | .deadEnd b => extEqsInStm b
     | .assertQuery _ _ b => extEqsInStm b
     | .loop pre cnd b invs decs _ =>
@@ -1416,18 +1476,40 @@ def defAxiomsOf (ab : Nat) (k : Krate) (f : Function) :
       { name := s!"{sanitize f.name}%def%{i}",
         e := mkQuant .all binders (.eq () appF bodyE) } ∅
 
-/-- Free variables (with their SST types) of the query fragment. -/
-partial def freeVarsQ (acc : List (String × Typ)) : Exp → List (String × Typ)
+mutual
+
+/-- Every variable occurrence in the query fragment, in the order the
+    traversal meets them, with the type its occurrence is annotated
+    with. `freeVarsQ` is the deduplicated view. -/
+def varOccursQ : Exp → List (String × Typ)
   | .mk _ ty x =>
     match x with
-    | .var v | .varLoc v | .varAtPre v =>
-      if acc.any (·.1 == v) then acc else acc ++ [(v, ty)]
-    | .unary _ e | .unaryOpr _ e | .loc e => freeVarsQ acc e
-    | .binary _ l r | .binaryOpr _ l r => freeVarsQ (freeVarsQ acc l) r
-    | .ite a b c => freeVarsQ (freeVarsQ (freeVarsQ acc a) b) c
-    | .call _ _ args => args.foldl freeVarsQ acc
-    | .ctor _ _ args => args.foldl (fun a p => freeVarsQ a p.2) acc
-    | _ => acc
+    | .var v | .varLoc v | .varAtPre v => [(v, ty)]
+    | .unary _ e | .unaryOpr _ e | .loc e => varOccursQ e
+    | .binary _ l r | .binaryOpr _ l r => varOccursQ l ++ varOccursQ r
+    | .ite a b c => varOccursQ a ++ varOccursQ b ++ varOccursQ c
+    | .call _ _ args => args.attach.flatMap fun ⟨a, _⟩ => varOccursQ a
+    | .ctor _ _ args => varOccursQPairs args
+    | _ => []
+
+/-- `varOccursQ` over a named-field payload (see `callsInExpPairs`). -/
+def varOccursQPairs : List (String × Exp) → List (String × Typ)
+  | [] => []
+  | (_, e) :: rest => varOccursQ e ++ varOccursQPairs rest
+
+end
+
+/-- Free variables (with their SST types) of the query fragment: the
+    occurrences, first one per name wins.
+
+    Written as occurrences-then-dedupe rather than as a traversal carrying
+    the accumulator, so that the recursion is plainly structural: with an
+    accumulator no parameter stays fixed, and the termination checker has
+    nothing to descend on. -/
+def freeVarsQ (acc : List (String × Typ)) (e : Exp) : List (String × Typ) :=
+  (varOccursQ e).foldl
+    (fun seen (v, ty) => if seen.any (·.1 == v) then seen else seen ++ [(v, ty)])
+    acc
 
 /-- The `Bv<w>.<Op>` factory op for a binary operator at the operand
     type. -/
@@ -1457,7 +1539,7 @@ def bvBinOpName (op : BinOp) (operandTy : Typ) : Except Err String := do
     at their annotated width, and operators the width- and
     signedness-explicit `Bv<w>.*` factory ops. A same-width clip is the
     identity, since those ops are already modular at the width. -/
-partial def exprBv : Exp → Except Err Core.Expression.Expr
+def exprBv : Exp → Except Err Core.Expression.Expr
   | e@(.mk _ ty x) =>
     match x with
     | .const (.bool b) => .ok (if b then .true () else .false ())
