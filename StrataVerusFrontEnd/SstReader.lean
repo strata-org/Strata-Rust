@@ -110,7 +110,12 @@ private def asList (e : SExpr) (what : String) : M (List SExpr) := do
 private def asString (e : SExpr) (what : String) : M String := do
   match e.asString? with
   | some s => return s
-  | none => throw s!"{what}: expected a quoted string, got {Std.format e}"
+  -- `asString?` also fails on a body whose escaping `vir::printer::escape`
+  -- could not have produced, so name that possibility: it points at a
+  -- corrupt log rather than at the wrong node being read.
+  | none =>
+    throw s!"{what}: expected a quoted string with well-formed escapes, \
+      got {Std.format e}"
 
 private def asNat (e : SExpr) (what : String) : M Nat := do
   let a ← asAtom e what

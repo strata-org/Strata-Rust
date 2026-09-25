@@ -17,9 +17,7 @@ This module defines the S-expression tree and a parser for that dialect:
 
 - lists are parenthesized, whitespace-separated;
 - atoms are maximal runs of non-whitespace, non-parenthesis characters;
-- string atoms are double-quoted, with `\"` and `\\` escapes (Verus
-  additionally renders newlines as `\n`); a quoted string is a single atom
-  including its quotes, so the reader layer can distinguish `"x"` from `x`;
+- string atoms are double-quoted; see below for specifics on escaping.
 - `;` starts a comment running to end of line (Verus emits `;; <span>`
   headers between top-level nodes).
 -/
@@ -48,11 +46,80 @@ private def isKeyword : SExpr → Bool
   | .atom s => s.startsWith ":"
   | .list _ => false
 
-/-- The contents of a quoted string atom, if this is one. -/
+/-! ### String unescaping
+
+The inverse of `vir::printer::escape`, which is the only thing that writes
+a quoted atom into the log. That function emits, per character:
+
+| Source character                         | Emitted   |
+|------------------------------------------|-----------|
+| `\`                                      | `\\`      |
+| ASCII graphic other than `"`, or a space | verbatim  |
+| newline                                  | `\n`      |
+| anything else, **including `"`**         | `\u{h…}`  |
+
+Note that `"` never appears inside the body -- it is always `\u{22}` --
+so the closing quote is unambiguous.
+Furthermore, a backslash always indicates an escaped character.
+If we a backslash followed by a character we don't recognize as an
+escape, we can immediately error as unsupported. -/
+
+/-- The value of a single hex digit. -/
+private def hexVal? (c : Char) : Option Nat :=
+  if '0' ≤ c && c ≤ '9' then some (c.toNat - '0'.toNat)
+  else if 'a' ≤ c && c ≤ 'f' then some (c.toNat - 'a'.toNat + 10)
+  else if 'A' ≤ c && c ≤ 'F' then some (c.toNat - 'A'.toNat + 10)
+  else none
+
+/-- Where `unescapeGo` is in an escape sequence. Carrying this as state
+    keeps the recursion structural on the character list -- a `\u{…}`
+    would otherwise have to consume a variable number of characters in one
+    step, which needs a termination proof. -/
+private inductive EscState where
+  /-- Outside an escape. -/
+  | normal
+  /-- Just after the `\`. -/
+  | escape
+  /-- Just after the `u`; the `{` must come next. -/
+  | hexOpen
+  /-- Inside `\u{…}`, with the value and digit count read so far. -/
+  | hex (val : Nat) (digits : Nat)
+
+/-- Decode an escaped string body. `none` on anything `escape` could not
+    have produced, so that a corrupt log is reported rather than guessed at. -/
+private def unescapeGo : List Char → EscState → String → Option String
+  | [], .normal, acc => some acc
+  -- an escape left open at the end of the atom
+  | [], _, _ => none
+  | c :: rest, .normal, acc =>
+    if c == '\\' then unescapeGo rest .escape acc
+    else unescapeGo rest .normal (acc.push c)
+  | c :: rest, .escape, acc =>
+    if c == '\\' then unescapeGo rest .normal (acc.push '\\')
+    else if c == 'n' then unescapeGo rest .normal (acc.push '\n')
+    else if c == 'u' then unescapeGo rest .hexOpen acc
+    else none
+  | c :: rest, .hexOpen, acc =>
+    if c == '{' then unescapeGo rest (.hex 0 0) acc else none
+  | c :: rest, .hex val digits, acc =>
+    if c == '}' then
+      -- Check validity before calling `Char.ofNat`, which otherwise
+      -- would map an out-of-range value to NUL.
+      if digits ≠ 0 ∧ Nat.isValidChar val then
+        unescapeGo rest .normal (acc.push (Char.ofNat val))
+      else none
+    else match hexVal? c with
+      | none => none
+      -- Max char value is 0x10FFFF, so there should be at most 6 digits
+      | some d =>
+        if digits ≥ 6 then none
+        else unescapeGo rest (.hex (val * 16 + d) (digits + 1)) acc
+
+/-- The contents of a quoted string atom, unescaped, if this is one. -/
 def asString? : SExpr → Option String
   | .atom s =>
     if s.startsWith "\"" && s.endsWith "\"" && s.length ≥ 2 then
-      some ((((s.drop 1).toString.dropEnd 1).toString).replace "\\n" "\n")
+      unescapeGo ((s.drop 1).toString.dropEnd 1).toString.toList .normal ""
     else none
   | .list _ => none
 
