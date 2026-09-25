@@ -491,6 +491,7 @@ private def unOpr (e : SExpr) : M (Option UnOpr) := do
     -- here), `Recommends` is advisory, `None` needs nothing.
     match ← enumHead (← field fargs "check" "FieldOpr") "VariantCheck" with
     | "Union" =>
+      -- Note: this case should never show up in SST anyway.
       throw "union field access requires a variant check outside the ingested fragment"
     | _ => pure ()
     let dt ← dtName (← field fargs "datatype" "FieldOpr")

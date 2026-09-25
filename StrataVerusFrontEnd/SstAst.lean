@@ -220,13 +220,13 @@ inductive BinOp where
   | eq | ne
   | le | lt | ge | gt
   | add | sub | mul | euclideanDiv | euclideanMod
+  -- Note: all bit operators (bitAnd, bitOr, bitXor, shl, and shr) are
+  -- formally defined in SST semantics as functions int × int → int
   | bitAnd | bitOr | bitXor
   /-- `Shl(width, signExtend)`: shift left *within* `width` bits, dropping
       everything above it, then read the result back as an unbounded
-      integer by sign-extending (`signExtend`) or zero-extending. Both
-      arguments are part of the operator's meaning, not decoration: the
-      width says where the truncation happens, and `signExtend` picks which
-      of two different integer functions this is. -/
+      integer by sign-extending (`signExtend`) or zero-extending.
+  -/
   | shl (width : BitWidth) (signExtend : Bool)
   | shr
   | index

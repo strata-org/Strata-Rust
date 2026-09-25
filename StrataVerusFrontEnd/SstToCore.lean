@@ -18,16 +18,12 @@ namespace ToCore
 
 open Lambda (LMonoTy LExpr)
 
-/-! ## Errors
+/-! ## Errors -/
 
-A failed translation is one of two very different things, and callers need
-to tell them apart: either this front-end does not reach the construct yet,
-or an invariant it relies on did not hold. The category therefore lives in
-the error *type* rather than in the wording of the message -- the CLI maps
-it straight onto an exit code, so recovering it by grepping the prose would
-put the exit code one careless rephrasing away from being wrong. -/
-
-/-- Why a translation failed. -/
+/-- Why a translation failed.
+    We want to distinguish unsupported features from internal errors in the
+    exit code, so distinguish these cases by the `Err` variant.
+-/
 inductive Err where
   /-- A construct outside the translated fragment. The SST is valid and so
       is the Rust it came from; this front-end just does not cover it yet.
@@ -57,17 +53,19 @@ instance : ToString Err where
     | .unsupported m => s!"outside the translated fragment: {m}"
     | .internal m => s!"internal error: {m}"
 
-/-! ## Target-side helpers
+/-! ## Target-side helpers -/
 
-Naming, Core datatype declarations, operator application, span metadata and
-range conditions: everything below is about the *target*, so it is
-independent of which VIR stage the source came from. -/
+/-
+There are various utils here for creating Core identifiers.
+TODO: I'm certain this isn't properly injective and can cause identifier collisions,
+so it needs a revisit.
+-/
+
 /-- Identifier sanitization for Core (name-based idents). Mirrors the
     Laurel translator: `::` path separators become `.`, and the `~`/`%`
     sigils Verus puts in paths (`tuple%2`, `impl&%0`) become `_` so every
     emitted name is identifier-legal. -/
-/- TODO: I'm certain this isn't properly injective
-    and can cause identifier collisions. -/
+
 private def sanitize (s : String) : String :=
   (((s.replace "::" ".").replace "~" "_").replace "%" "_")
 
@@ -78,10 +76,7 @@ private def cid (name : String) : Core.CoreIdent := ⟨sanitize name, ()⟩
 
 Core auto-generates a constructor function, a tester `T..is<Ctor>`, and
 per-field selectors `T..<field>` / `T..<field>!` (bang = unchecked) from
-a `datatype` declaration. We choose collision-free names — the datatype
-name prefixes the constructor, and the variant prefixes the field — so
-distinct datatypes and same-named fields across variants never clash,
-mirroring the scheme the Laurel target used. -/
+a `datatype` declaration. -/
 
 /-- The constructor function name (datatype-prefixed for global uniqueness). -/
 private def ctorName (dt variant : String) : String := s!"{sanitize dt}_{sanitize variant}"
@@ -93,7 +88,13 @@ private def fieldName (variant field : String) : String := s!"{sanitize variant}
 /-- The tester reference `T..is<Ctor>`. -/
 private def testerRef (dt variant : String) : String := s!"{sanitize dt}..is{ctorName dt variant}"
 
-/-- The unchecked (bang) selector reference `T..<field>!`. -/
+/-- The unchecked (bang) selector reference `T..<field>!`.
+    This has the same semantics as the Verus field selector: if the input
+    is outside the correct variant, it returns an arbitrary element of the
+    target type.
+    (TODO: I think this may be vulnerable to the same unsoundness issue from
+    https://github.com/verus-lang/verus/issues/1366; revisit this later.)
+-/
 private def selectorRef (dt variant field : String) : String :=
   s!"{sanitize dt}..{fieldName variant field}!"
 
@@ -118,7 +119,11 @@ private def typGround : Typ → Bool
   | _ => true
 
 /-- Instance suffix for a ground type instantiation (deterministic;
-    shared by instance emission and call-site mangling). -/
+    shared by instance emission and call-site mangling).
+
+    TODO: I plan to remove this, but if not, then we should use Core's
+    utilities for collision-free identifiers instead of a hash.
+-/
 private def instSuffix (tys : List Typ) : String :=
   if tys.isEmpty then "" else s!"_inst{(toString (repr tys)).hash}"
 
@@ -181,7 +186,8 @@ private def rangeBounds (ab : Nat) : IntRange → (Option Int × Option Int)
   | .isize => (some (-(2 ^ (ab - 1))), some (2 ^ (ab - 1) - 1))
   | .char => (some 0, some 1114111)  -- Unicode scalar values (0..=0x10FFFF)
 
-/-- `lo <= e && e <= hi` (or the applicable one-sided part) for a range. -/
+/-- `lo <= e && e <= hi` (or the applicable one-sided part) for a range.
+    TODO: This range is not specific enough for chars -/
 private def rangeCond (ab : Nat) (r : IntRange) (e : Core.Expression.Expr) : Option Core.Expression.Expr :=
   let (lo?, hi?) := rangeBounds ab r
   let loC := lo?.map (fun lo => numBin .Le (.intConst () lo) e)
@@ -353,18 +359,18 @@ private def seqUpdate (s i v : Core.Expression.Expr) : Core.Expression.Expr :=
   callFn "Sequence.update" [s, i, v]
 
 /-- vstd's *uninterpreted* slice primitives, given their Core sequence
-    meaning. `vstd/slice.rs` declares `spec_slice_len`, `spec_slice_index`
-    and `spec_slice_update` with no body and states what they mean in
-    broadcast axioms relating them to `slice@`'s `Seq` operations — so
-    these three *are* the sequence operations, and interpreting them is
-    strictly more informative than leaving them uninterpreted.
+    meaning.
 
-    This is what connects specifications to bodies. `s.len()` in a
-    `requires` routes through `spec_slice_len`, while the bounds `Assert`
-    that SST materializes inside the body uses `Length`; without the shim
-    the two are unrelated symbols and no slice access can be shown in
-    bounds. Specifications written over `s@` instead reach Core through
-    `vstd::seq`, which has no shim yet. -/
+    Verus has a bunch of uninterpreted functions and axioms over them
+    that give meanings to slices. (See `vstd/slice.rs`.)
+    This is partially because Verus has
+    to coerce a slice type `[T]` to a sequence type.
+
+    Here, we can lower the slice type `[T]` directly to a Core Sequence,
+    so we can give interpreted meaning to many of these functions,
+    e.g.: `spec_slice_len`, `spec_slice_index` and `spec_slice_update`
+    can just be interpreted via their obvious sequence meaning.
+ -/
 private def slicePrim (fn : String) (args : List Core.Expression.Expr) :
     Option Core.Expression.Expr :=
   match fn, args with
@@ -389,10 +395,10 @@ private def typ : Typ → Except Err LMonoTy
 
 /-- Build a Core datatype declaration from a VIR datatype. An
     external_body / opaque datatype (no visible constructors) becomes a
-    Core *abstract* type (`TypeDecl.con`) — an uninterpreted sort. This
-    is the door for `Vec`/`Seq`: their operations arrive as
-    (external_body / spec) functions with contracts, and the type itself
-    is left uninterpreted, so no unsound structure is invented. -/
+    Core *abstract* type (`TypeDecl.con`) — an uninterpreted sort.
+    This is common for standard library types (like `Vec`) or for types
+    whose implementation is private from our perspective.
+-/
 private def datatypeDef (d : Datatype) : Except Err Core.TypeDecl := do
   if d.variants.isEmpty then
     return .con { name := sanitize d.name, params := d.typParams.map sanitize }
@@ -443,21 +449,13 @@ private def typParamsOf : Typ → List String
 /-! ## Expressions -/
 
 /-- `let x = v in body` as `(fun x => body) v`, with `x` closed into a de
-    Bruijn index — the same locally-nameless move `mkQuant` makes, and the
-    reason no substitution is needed: the binder survives into Core rather
-    than being eliminated on the SST side.
-
-    The name arrives *unescaped*, as in `mkQuant`: one `vname` has to
-    produce both the printed binder label and the free variable
-    `closeFvar` looks for. -/
+    Bruijn index. -/
 private def mkLet (n : String) (ty : LMonoTy) (v body : Core.Expression.Expr) :
     Core.Expression.Expr :=
   .app () (.abs () (vname n) (some ty) (closeFvar (vid n) 0 body)) v
 
-/-- `∀`/`∃` over binders (no triggers; the fragment drops SST's). Binder
-    names arrive *unescaped*, because the same `vname` must produce both
-    the printed binder label and the free variable `closeFvar` looks for —
-    escaping twice would leave the body's occurrences open. -/
+/-- `∀`/`∃` over binders (no triggers; the fragment drops SST's).
+    (TODO: Do we want to preserve triggers?) -/
 private def mkQuant (qk : Lambda.QuantifierKind) (binders : List (String × LMonoTy))
     (body : Core.Expression.Expr) : Core.Expression.Expr :=
   binders.foldr (fun (n, ty) acc =>
@@ -468,7 +466,9 @@ private def mkQuant (qk : Lambda.QuantifierKind) (binders : List (String × LMon
     bounded integer is in range, a `&mut` is invariant in both
     projections, and everything else is unconstrained here (a datatype's
     field ranges come from `dtInvariantAxioms` instead). Shared by
-    `HasType` and the range preconditions on parameters. -/
+    `HasType` and the range preconditions on parameters.
+    TODO: revisit after fixing polymorphism
+  -/
 private def typInvOf (ab : Nat) : Typ → Core.Expression.Expr →
     Core.Expression.Expr
   -- Matching `t`'s own constructors, with the two decoration wrappers
@@ -502,7 +502,9 @@ private def typInvOf (ab : Nat) : Typ → Core.Expression.Expr →
     vacuously.
 
     `fuel` bounds the expansion so that a recursive datatype terminates;
-    stopping early only loses facts. -/
+    stopping early only loses facts. (TODO: fuel is probably not necessary since
+    Verus ensures inductive datatypes are well-founded)
+    -/
 private def typInvDeep (ab : Nat) (dts : String → Option Datatype)
     (fuel : Nat) (t : Typ) (e : Core.Expression.Expr) :
     Core.Expression.Expr :=
@@ -597,21 +599,14 @@ private def expr (ab : Nat) (env : TEnv) (cur : VarPos) :
         -- the operand width — Verus's own ambient treatment (bitwise
         -- facts come from `by(bit_vector)` queries, whose conclusions are
         -- assumed at the site in this same rendering).
+        -- TODO: These operators should not take the bitwidth.
         let (w, _) ← bvWidthC l.typ
         let opName := match op with
           | .bitAnd => "bitand" | .bitOr => "bitor" | _ => "bitxor"
         .ok (callFn s!"verus_bit_{opName}" [.intConst () w, l', r'])
       | .shl width signExtend => do
-        -- `Shl` carries its own width and extension, so neither is
-        -- re-derived from the operand type: the width says where the
-        -- shift truncates, and `signExtend` says which of the two
-        -- functions above this is.
         let w := width.bits ab
-        -- Verus does not derive one from the other either -- it checks
-        -- them against the expression's type and calls a mismatch an
-        -- internal error (`sst_to_air::check_bitwidth_typ_matches`). Same
-        -- here: disagreement means this reader built the node wrongly, so
-        -- it is a bug rather than a fragment limit.
+        -- TODO: This check is not necessary.
         let (tw, tSigned) ← bvWidthC ety
         unless tw == w && tSigned == signExtend do
           .error (.internal s!"Shl shifts within {w} bits with \
@@ -652,9 +647,7 @@ private def exprs (ab : Nat) (env : TEnv) (cur : VarPos) :
     let n ← expr ab env cur e
     return n :: (← exprs ab env cur es)
 
-/-- `exprs` over a named-field payload (`ctor` fields). Written as an
-    explicit recursion because recursing through the pair's `.2` under a
-    list combinator leaves a termination goal `attach` does not close. -/
+/-- `exprs` over a named-field payload (`ctor` fields). -/
 private def exprsPairs (ab : Nat) (env : TEnv) (cur : VarPos) :
     List (String × Exp) → Except Err (List Core.Expression.Expr)
   | [] => pure []
@@ -665,7 +658,10 @@ private def exprsPairs (ab : Nat) (env : TEnv) (cur : VarPos) :
 /-- Wrap `body` in `bs`'s binders, the head of `bs` outermost, which is
     the nesting `sst::BndX::Let` means. The binder *values* are translated
     in `env`, not in the extended environment: SST names are unique, so a
-    later value cannot capture an earlier binder. -/
+    later value cannot capture an earlier binder.
+    (TODO: This is false; SST names are not unique. Need to check that this
+    properly handles shadowing.)
+     -/
 private def mkLets (ab : Nat) (env : TEnv) (cur : VarPos) :
     List (String × Exp) → Core.Expression.Expr →
     Except Err Core.Expression.Expr
@@ -684,7 +680,7 @@ private def unary (ab : Nat) (env : TEnv) (cur : VarPos) (op : UnOp) (a : Exp) :
     let iv ← expr ab env cur a
     match range with
     | .int | .nat => return iv
-    | .char => return iv
+    | .char => return iv -- TODO: this truncation should be implemented
     | .u b => return numBin .Mod iv (.intConst () (2 ^ b))
     | .usize => return numBin .Mod iv (.intConst () (2 ^ ab))
     | .i b => return signedWrap iv b
@@ -726,7 +722,9 @@ private def unaryOpr (ab : Nat) (env : TEnv) (cur : VarPos) (op : UnOpr)
     For a bounded integer this *is* Verus's overflow/range obligation, so a
     type whose invariant this encoding does not model is refused rather
     than weakened to `true`: a weakened *assert* would silently stop
-    checking an obligation. -/
+    checking an obligation.
+    TODO: must be updated for generics
+    -/
 private def hasTypeCond (ab : Nat) (env : TEnv) (cur : VarPos) (t : Typ)
     (a : Exp) : Except Err Core.Expression.Expr := do
   match t.core with
@@ -738,7 +736,9 @@ private def hasTypeCond (ab : Nat) (env : TEnv) (cur : VarPos) (t : Typ)
     resolved. For a `&mut T` that is "the prophecy equals the current
     value" — the statement that fulfills the prophecy when the borrow
     expires. For a type with no mutable references it is trivially
-    true. -/
+    true.
+    TODO: must be updated for generics
+    -/
 private def hasResolvedCond (ab : Nat) (env : TEnv) (cur : VarPos) (t : Typ)
     (a : Exp) : Except Err Core.Expression.Expr := do
   match t.core with
@@ -840,13 +840,12 @@ private def placeRead (c : Ctx) :
     Below the root, each step rebuilds its container with one component
     replaced: a `field` step rebuilds the variant's constructor, and a
     `deref` step rebuilds the `&mut` pair with a new current value and the
-    prophecy untouched — the prophecy is fixed for the life of the borrow,
-    and preserving it is what makes the `ensures` about `*final(p)`
-    provable. The variant a `field` step rebuilds is the one the
+    prophecy untouched.
+    The variant a `field` step rebuilds is the one the
     `FieldOpr` named, which is faithful exactly when the value really is of
-    that variant: Rust's typing guarantees it for a struct field, and for
-    an enum accessor Verus attaches a variant check whose
-    soundness-relevant `Union` form the reader refuses. -/
+    that variant. (Verus never generates a write to a variant if the value
+    isn't already known to be in that variant.)
+ -/
 private def placeWrite (c : Ctx) :
     Place → Core.Expression.Expr →
     Except Err (Core.CoreIdent × Core.Expression.Expr)
@@ -1353,6 +1352,9 @@ private def declOf (ab : Nat) (dts : String → Option Datatype)
 
 /-! ## Undeclared callees
 
+-- TODO: This section should be unnecessary; an SST log should contain
+-- a declaration for every call.
+
 An SST log covers the module Verus was verifying, so calls into other
 modules and into `vstd` have no declaration in it. Every SST expression
 carries its type, so the signature is recoverable from the call site: a
@@ -1415,6 +1417,9 @@ private def stubProcs (k : Krate) (declared : String → Bool) :
   return (out, notes)
 
 /-! ## Ordering, axioms and queries -/
+
+-- TODO: I think it's unsound to do topo order at the module level;
+-- we need to do it crate-wide.
 
 /-- Order spec functions so that a definition precedes its users (Core
     resolves references in declaration order). -/
@@ -1539,7 +1544,7 @@ private def bvBinOpName (ab : Nat) (op : BinOp) (operandTy : Typ) :
     Except Err String := do
   let (opndW, signed) ← bvWidthC operandTy
   -- `Shl` truncates within the width *it* carries, so that is the width of
-  -- the Core operator; every other operator works at its operands' width.
+  -- the Core operator.
   let w := match op with
     | .shl width _ => width.bits ab
     | _ => opndW
