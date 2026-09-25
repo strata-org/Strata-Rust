@@ -32,9 +32,6 @@ which is where a reader or translation regression shows up first:
   integer functions, so one shared symbol would assert they agree;
 - `count_to` must carry a `loop_range_0` invariant alongside the source
   `loop_inv_0`, restating the range that Core's loop elimination havocs;
-- `sq_nonneg`'s `by(nonlinear_arith)` must become a separate
-  `verus_nl_query_*` procedure whose *ensures* is the obligation (an
-  earlier version assumed the goal as a hypothesis, making it vacuous);
 - the `slice_*` trio must take `Sequence int` parameters, and the vstd
   functions their specs route through (`spec_slice_len`) must *not* show
   up as uninterpreted stubs — that they are given the Core sequence
@@ -145,9 +142,7 @@ proc sst_fixtures.slice_get (s_x, i_x) -> (v_preturn_x) pre=2 post=1
 proc sst_fixtures.slice_len (s_x) -> (r_x) pre=0 post=2
 proc sst_fixtures.slice_write (s_x, i_x) -> () pre=2 post=0
 proc sst_fixtures.ext_eq (p_x, q_x, x_x, y_x) -> () pre=7 post=1
-proc sst_fixtures.sq_nonneg (x_x) -> () pre=0 post=1
 proc sst_fixtures.quant_demo (n_x) -> () pre=2 post=1
-proc verus_nl_query_9318019292033398578 (x_x) -> () pre=1 post=1
 [Strata.Core] Type checking succeeded.
 
 typechecks: true
@@ -236,8 +231,9 @@ can tell a fragment limit from a bug — which means the category must come
 from the constructor, never from the wording of the message. These pin
 both the choice and the rendering. -/
 
-/-- `by(bit_vector)` needs a width, so a plain `int` or a `bool` operand
-    is a limit of what that prover mode covers here — not a bug. -/
+/-- A bitwise operator needs a width, so a plain `int` or a `bool` operand
+    is a fragment limit — the input is fine, this front-end just has no
+    encoding for it — and not a bug. -/
 private def bvWidthErrs : IO Unit := do
   for t in [Typ.int .int, Typ.bool] do
     match ToCore.bvWidthC t with
@@ -255,8 +251,8 @@ private def errRendering : IO Unit := do
     ((ToCore.Err.internal "no field f").withContext "crate::f"))
 
 /--
-info: outside the translated fragment: by(bit_vector) over the non-fixed-width integer type Strata.Verus.IntRange.int
-outside the translated fragment: by(bit_vector) over the non-integer type Strata.Verus.Typ.bool
+info: outside the translated fragment: a bitwise operator over the non-fixed-width integer type Strata.Verus.IntRange.int
+outside the translated fragment: a bitwise operator over the non-integer type Strata.Verus.Typ.bool
 -/
 #guard_msgs in
 #eval bvWidthErrs

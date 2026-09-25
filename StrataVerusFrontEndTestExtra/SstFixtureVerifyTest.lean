@@ -19,8 +19,8 @@ because it needs `cvc5`/`z3` on `PATH`.
 interface* of the same fixture; this test pins the part that matters most,
 namely that Verus's own verdict on the same file is reproduced through
 Strata. A regression that quietly weakens an obligation — an assumption
-where an assertion belongs, a dropped range invariant, a vacuous isolated
-query — shows up here as an unproved obligation.
+where an assertion belongs, a dropped range invariant, an uncut dead path
+— shows up here as an unproved obligation.
 
 TODO: flesh out test framework and have real tests that aren't meant to pass
 -/
@@ -63,6 +63,6 @@ private def check : IO Unit := do
       IO.println s!"VC error at {r.obligation.label}: {repr e}"
   IO.println s!"obligations: {results.size}, unproved: {failed}"
 
-/-- info: obligations: 41, unproved: 0 -/
+/-- info: obligations: 38, unproved: 0 -/
 #guard_msgs in
 #eval check

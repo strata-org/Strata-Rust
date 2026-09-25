@@ -357,11 +357,6 @@ structure LoopInv where
   inv : Exp
   deriving Repr, Inhabited
 
-/-- `ast::AssertQueryMode`. -/
-inductive QueryMode where
-  | nonLinear | bitVector
-  deriving Repr, Inhabited, BEq
-
 mutual
 
 /-- `sst::Stm` = `Spanned<StmX>`. -/
@@ -381,16 +376,6 @@ inductive StmX where
   | assume (e : Exp)
   /-- `Assign { lhs, rhs }`. -/
   | assign (lhs : Dest) (rhs : Exp)
-  /-- `AssertQuery { mode, typ_inv_vars, body, … }` — the isolated query
-      of `assert … by(nonlinear_arith)` and friends. `typ_inv_vars` names
-      the variables whose type invariants the query may assume.
-
-      The statement contributes *nothing* to the surrounding path: Verus
-      discharges the query as a separate solver call and materializes the
-      result as its own `Assume` next to this statement (see
-      `sst_to_air.rs`, which returns no ambient statements here). -/
-  | assertQuery (mode : QueryMode) (typInvVars : List (String × Typ))
-      (body : Stm)
   /-- `DeadEnd(s)` — `s` is checked, but its effects do not escape. -/
   | deadEnd (body : Stm)
   /-- `Return { ret_exp?, inside_body }` — assign the return value, check

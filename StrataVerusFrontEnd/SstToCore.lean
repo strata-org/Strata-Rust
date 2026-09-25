@@ -152,9 +152,9 @@ def bvWidthC (t : Typ) : Except Err (Nat × Bool) :=
   | .int (.u w) => .ok (w, false)
   | .int (.i w) => .ok (w, true)
   | .int r =>
-    .error (.unsupported s!"by(bit_vector) over the non-fixed-width \
+    .error (.unsupported s!"a bitwise operator over the non-fixed-width \
       integer type {repr r}")
-  | t' => .error (.unsupported s!"by(bit_vector) over the non-integer \
+  | t' => .error (.unsupported s!"a bitwise operator over the non-integer \
       type {repr t'}")
 
 /-- Apply a binary Core operator: `op l r` = `(op l) r`. -/
@@ -216,12 +216,6 @@ private def closeFvar (x : Core.CoreIdent) (k : Nat) : Core.Expression.Expr → 
   | .abs m n ty b => .abs m n ty (closeFvar x (k + 1) b)
   | .quant m qk n ty tr b => .quant m qk n ty (closeFvar x (k + 1) tr) (closeFvar x (k + 1) b)
   | e => e
-
-/-- Two's-complement bitvector literal at the given width. -/
-private def bvLit (i : Int) (w : Nat) : Core.Expression.Expr :=
-  let m : Int := 2 ^ w
-  let v := ((i % m) + m) % m
-  .const () (.bitvecConst w (BitVec.ofNat w v.toNat))
 
 /-! ## Names
 
@@ -596,9 +590,10 @@ private def expr (ab : Nat) (env : TEnv) (cur : VarPos) :
       | .index => .ok (seqSelect l' r')
       | .bitAnd | .bitOr | .bitXor | .shr => do
         -- Ambient bitwise: an uninterpreted per-operator function taking
-        -- the operand width — Verus's own ambient treatment (bitwise
-        -- facts come from `by(bit_vector)` queries, whose conclusions are
-        -- assumed at the site in this same rendering).
+        -- the operand width. Fully uninterpreted, so nothing about these
+        -- operators can be proved. Verus's ambient encoding is the same,
+        -- but it recovers the missing facts from `by(bit_vector)` queries,
+        -- which this fragment does not ingest.
         -- TODO: These operators should not take the bitwidth.
         let (w, _) ← bvWidthC l.typ
         let opName := match op with
@@ -751,23 +746,6 @@ private def hasResolvedCond (ab : Nat) (env : TEnv) (cur : VarPos) (t : Typ)
 
 end
 
-/-- The hypotheses and conclusions of an isolated query, read off its
-    body: `Assume`s are what the query may take for granted, `Assert`s
-    are what it must prove. Any other statement means the query is not a
-    pure implication and cannot be moved into its own procedure. -/
-private def queryParts : Stm → Except Err (List Exp × List Exp)
-  | .mk _ x =>
-    match x with
-    | .assume e => .ok ([e], [])
-    | .assert e => .ok ([], [e])
-    | .noop _ => .ok ([], [])
-    | .block ss =>
-      ss.foldlM (fun (acc : List Exp × List Exp) s => do
-        let (r, e) ← queryParts s
-        return (acc.1 ++ r, acc.2 ++ e)) ([], [])
-    | _ => .error (.unsupported "a query body that is not a pure \
-        implication")
-
 /-- The variables a statement writes: assignment targets and call
     destinations. A write through `*p` names `p` (its running current is
     what changes). -/
@@ -784,7 +762,6 @@ private def assignedInStm : Stm → List String
     | .ite _ t e =>
       assignedInStm t ++ (e.attach.map fun ⟨s, _⟩ => assignedInStm s).getD []
     | .deadEnd b => assignedInStm b
-    | .assertQuery _ _ b => assignedInStm b
     | .loop pre _ b _ _ _ =>
       (pre.attach.flatMap fun ⟨s, _⟩ => assignedInStm s) ++ assignedInStm b
     | _ => []
@@ -968,8 +945,8 @@ private def stm (c : Ctx) : Stm → Except Err (List Core.Statement)
       -- written variable as an invariant: it holds on entry and is
       -- maintained (it is Rust's typing), so it is checked, not assumed.
       -- `typ_inv_vars` is Verus's own record of the same set, but it is
-      -- populated only for an isolated loop query, so the written set is
-      -- the reliable source and the two are merged.
+      -- not always populated, so the written set is the reliable source
+      -- and the two are merged.
       let written := (assignedInStm body ++ typInvVars.map (·.1)).eraseDups
       let ranges := written.filterMap fun v =>
         match c.env v with
@@ -983,15 +960,6 @@ private def stm (c : Ctx) : Stm → Except Err (List Core.Statement)
         (ranges.mapIdx fun i e => (s!"loop_range_{i}", e))
       let body' ← stm c body
       return pre ++ [.loop guard measure invariants body' md]
-    | .assertQuery _ _ _ =>
-      -- Contributes nothing to this path: the obligation is discharged by
-      -- its own contract-only procedure, emitted by the crate-level scan
-      -- (`queryProcOf`), and the query's conclusion reaches the
-      -- surrounding proof through the `Assume` SST already materializes
-      -- beside this statement. Verus does exactly the same -- its AIR
-      -- generation pushes a separate solver query and returns no ambient
-      -- statements here.
-      .ok []
 
 /-- Translate a statement list (mutual with `stm` for structural
     termination). -/
@@ -1053,7 +1021,6 @@ private def callsInStm : Stm → List (String × List Typ × List Typ × Option 
     | .ite _ t e =>
       callsInStm t ++ (e.attach.map fun ⟨s, _⟩ => callsInStm s).getD []
     | .deadEnd b => callsInStm b
-    | .assertQuery _ _ b => callsInStm b
     | .loop pre _ b _ _ _ =>
       (pre.attach.flatMap fun ⟨s, _⟩ => callsInStm s) ++ callsInStm b
     | _ => []
@@ -1071,7 +1038,6 @@ private def specCallsInStm : Stm → List (String × List Typ × List Typ × Typ
       callsInExp c ++ specCallsInStm t ++
         (e.attach.map fun ⟨s, _⟩ => specCallsInStm s).getD []
     | .deadEnd b => specCallsInStm b
-    | .assertQuery _ _ b => specCallsInStm b
     | .loop pre cnd b invs decs _ =>
       (pre.attach.flatMap fun ⟨s, _⟩ => specCallsInStm s) ++
       (cnd.attach.map fun ⟨e, _⟩ => callsInExp e).getD [] ++
@@ -1079,23 +1045,6 @@ private def specCallsInStm : Stm → List (String × List Typ × List Typ × Typ
       (invs.attach.flatMap fun ⟨i, _⟩ => callsInExp i.inv) ++
       (decs.attach.flatMap fun ⟨e, _⟩ => callsInExp e)
     | .noop _ => []
-
-/-- Isolated queries inside a statement (bitvector flag, hypotheses,
-    conclusions). -/
-private def queriesInStm : Stm → List (Bool × List Exp × List Exp)
-  | .mk _ x =>
-    match x with
-    | .assertQuery m _ b =>
-      match queryParts b with
-      | .ok (r, e) => [(m == .bitVector, r, e)]
-      | .error _ => []
-    | .block ss => ss.attach.flatMap fun ⟨s, _⟩ => queriesInStm s
-    | .ite _ t e =>
-      queriesInStm t ++ (e.attach.map fun ⟨s, _⟩ => queriesInStm s).getD []
-    | .deadEnd b => queriesInStm b
-    | .loop pre _ b _ _ _ =>
-      (pre.attach.flatMap fun ⟨s, _⟩ => queriesInStm s) ++ queriesInStm b
-    | _ => []
 
 /-- Does an expression use an ambient bitwise operator? -/
 private def usesBitsExp : Exp → Bool
@@ -1153,7 +1102,6 @@ private def usesBitsStm : Stm → Bool
       usesBitsExp c || usesBitsStm t ||
         (e.attach.map fun ⟨s, _⟩ => usesBitsStm s).getD false
     | .deadEnd b => usesBitsStm b
-    | .assertQuery _ _ b => usesBitsStm b
     | .loop pre cnd b invs decs _ =>
       (pre.attach.any fun ⟨s, _⟩ => usesBitsStm s) ||
       (cnd.attach.map fun ⟨e, _⟩ => usesBitsExp e).getD false ||
@@ -1177,7 +1125,6 @@ private def extEqsInStm : Stm → List Bool
       extEqsInExp c ++ extEqsInStm t ++
         (e.attach.map fun ⟨s, _⟩ => extEqsInStm s).getD []
     | .deadEnd b => extEqsInStm b
-    | .assertQuery _ _ b => extEqsInStm b
     | .loop pre cnd b invs decs _ =>
       pre.flatMap extEqsInStm ++ (cnd.map extEqsInExp).getD [] ++
       extEqsInStm b ++ invs.flatMap (fun i => extEqsInExp i.inv) ++
@@ -1503,149 +1450,6 @@ private def defAxiomsOf (ab : Nat) (k : Krate) (f : Function) :
       { name := s!"{sanitize f.name}%def%{i}",
         e := mkQuant .all binders (.eq () appF bodyE) } ∅
 
-mutual
-
-/-- Every variable occurrence in the query fragment, in the order the
-    traversal meets them, with the type its occurrence is annotated
-    with. `freeVarsQ` is the deduplicated view. -/
-private def varOccursQ : Exp → List (String × Typ)
-  | .mk _ ty x =>
-    match x with
-    | .var v | .varLoc v | .varAtPre v => [(v, ty)]
-    | .unary _ e | .unaryOpr _ e | .loc e => varOccursQ e
-    | .binary _ l r | .binaryOpr _ l r => varOccursQ l ++ varOccursQ r
-    | .ite a b c => varOccursQ a ++ varOccursQ b ++ varOccursQ c
-    | .call _ _ args => args.attach.flatMap fun ⟨a, _⟩ => varOccursQ a
-    | .ctor _ _ args => varOccursQPairs args
-    | _ => []
-
-/-- `varOccursQ` over a named-field payload (see `callsInExpPairs`). -/
-private def varOccursQPairs : List (String × Exp) → List (String × Typ)
-  | [] => []
-  | (_, e) :: rest => varOccursQ e ++ varOccursQPairs rest
-
-end
-
-/-- Free variables (with their SST types) of the query fragment: the
-    occurrences, first one per name wins.
-
-    Written as occurrences-then-dedupe rather than as a traversal carrying
-    the accumulator, so that the recursion is plainly structural: with an
-    accumulator no parameter stays fixed, and the termination checker has
-    nothing to descend on. -/
-private def freeVarsQ (acc : List (String × Typ)) (e : Exp) : List (String × Typ) :=
-  (varOccursQ e).foldl
-    (fun seen (v, ty) => if seen.any (·.1 == v) then seen else seen ++ [(v, ty)])
-    acc
-
-/-- The `Bv<w>.<Op>` factory op for a binary operator at the operand
-    type. -/
-private def bvBinOpName (ab : Nat) (op : BinOp) (operandTy : Typ) :
-    Except Err String := do
-  let (opndW, signed) ← bvWidthC operandTy
-  -- `Shl` truncates within the width *it* carries, so that is the width of
-  -- the Core operator.
-  let w := match op with
-    | .shl width _ => width.bits ab
-    | _ => opndW
-  let suffix ← match op, signed with
-    | .add, _ => pure "Add"
-    | .sub, _ => pure "Sub"
-    | .mul, _ => pure "Mul"
-    | .bitAnd, _ => pure "And"
-    | .bitOr, _ => pure "Or"
-    | .bitXor, _ => pure "Xor"
-    | .shl _ _, _ => pure "Shl"
-    | .shr, false => pure "UShr"
-    | .shr, true =>
-      .error (.unsupported "by(bit_vector) arithmetic shift-right")
-    | .le, false => pure "ULe" | .le, true => pure "SLe"
-    | .lt, false => pure "ULt" | .lt, true => pure "SLt"
-    | .ge, false => pure "UGe" | .ge, true => pure "SGe"
-    | .gt, false => pure "UGt" | .gt, true => pure "SGt"
-    | o, _ =>
-      .error (.unsupported s!"by(bit_vector) operator {repr o}")
-  return s!"Bv{w}.{suffix}"
-
-/-- Bitvector-mode rendering: variables keep their names (the query
-    procedure retypes them), constants become two's-complement literals
-    at their annotated width, and operators the width- and
-    signedness-explicit `Bv<w>.*` factory ops. A same-width clip is the
-    identity, since those ops are already modular at the width. -/
-private def exprBv (ab : Nat) : Exp → Except Err Core.Expression.Expr
-  | e@(.mk _ ty x) =>
-    match x with
-    | .const (.bool b) => .ok (if b then .true () else .false ())
-    | .const (.int i) => do
-      let (w, _) ← bvWidthC ty
-      return bvLit i w
-    | .var v | .varLoc v | .varAtPre v => .ok (.fvar () (vid v) none)
-    | .loc l => exprBv ab l
-    | .unary .not a => do return un (.bool .Not) (← exprBv ab a)
-    | .unary (.clip range _) a => do
-      let (wa, _) ← bvWidthC a.typ
-      let wc ← match range with
-        | .u w | .i w => pure w
-        | r => .error (.unsupported s!"by(bit_vector) clip to {repr r}")
-      if wa != wc then
-        .error (.unsupported "by(bit_vector) width-changing cast")
-      exprBv ab a
-    | .binary .eq l r => do return .eq () (← exprBv ab l) (← exprBv ab r)
-    | .binary .ne l r => do
-      return un (.bool .Not) (.eq () (← exprBv ab l) (← exprBv ab r))
-    | .binary .and l r => do return .ite () (← exprBv ab l) (← exprBv ab r) (.false ())
-    | .binary .or l r => do return .ite () (← exprBv ab l) (.true ()) (← exprBv ab r)
-    | .binary .implies l r => do
-      return .ite () (← exprBv ab l) (← exprBv ab r) (.true ())
-    | .binary op l r => do
-      return callFn (← bvBinOpName ab op l.typ) [← exprBv ab l, ← exprBv ab r]
-    | .ite a b c => do
-      return .ite () (← exprBv ab a) (← exprBv ab b) (← exprBv ab c)
-    | _ =>
-      .error (.unsupported s!"by(bit_vector) expression \
-        {(repr e).pretty}")
-
-
-/-- Deterministic name for a query, so the site and the emitted procedure
-    agree by content with no translation state. -/
-private def queryName (bv : Bool) (reqs enss : List Exp) : String :=
-  let kind := if bv then "bv" else "nl"
-  s!"verus_{kind}_query_{(toString (repr (reqs, enss))).hash}"
-
-/-- The isolated query procedure: inputs are the query's free variables,
-    requires the hypotheses, checked ensures the conclusions, and the
-    body empty — so the VCG proves the implication from nothing else. -/
-private def queryProcOf (ab : Nat) (bv : Bool) (reqs enss : List Exp) :
-    Except Err Core.Decl := do
-  let fvs := (reqs ++ enss).foldl freeVarsQ []
-  let inputs ← fvs.mapM fun (v, t) => do
-    let ty ← if bv then
-        match t.core with
-        | .bool => pure LMonoTy.bool
-        | _ => do let (w, _) ← bvWidthC t; pure (LMonoTy.bitvec w)
-      else typ t
-    return (vid v, ty)
-  let render := if bv then exprBv ab else expr ab (fun _ => none) vid
-  let pres ← reqs.mapM render
-  let posts ← enss.mapM render
-  -- Range hypotheses for an ambient (nonlinear) query: a fixed-width
-  -- variable is in range, exactly as Verus's encoding provides.
-  let ranges := if bv then [] else fvs.filterMap fun (v, t) =>
-    match t.core with
-    | .int r => rangeCond ab r (.fvar () (vid v) none)
-    | _ => none
-  let name := queryName bv reqs enss
-  return Core.Decl.proc {
-    header := { name := cid name, typeArgs := [], inputs, outputs := [] },
-    spec := {
-      preconditions := (ranges ++ pres).mapIdx fun i e =>
-        (s!"{name}_hyp_{i}", ({ expr := e } : Core.Procedure.Check)),
-      postconditions := posts.mapIdx fun i e =>
-        (s!"{name}_concl_{i}", ({ expr := e } : Core.Procedure.Check)) },
-    body := .structured [] } ∅
-
-/-! ## The crate -/
-
 /-- Translate an ingested SST module to a Core program, returning the
     program and the names of declarations that were *demoted* rather than
     translated faithfully.
@@ -1703,18 +1507,6 @@ def krate (k : Krate) (ab : Nat := 64)
                      isConstr := false,
                      inputs := [(cid "x", .ftvar "a"), (cid "y", .ftvar "a")],
                      output := .bool, body := none } ∅
-  -- Isolated queries become their own contract-only procedures.
-  let queryTriples := k.functions.flatMap fun f =>
-    (f.check.map (fun c => queriesInStm c.body)).getD []
-  let queryDecls ← do
-    let mut out : List Core.Decl := []
-    let mut seen : List String := []
-    for (bv, reqs, enss) in queryTriples do
-      let n := queryName bv reqs enss
-      if !seen.contains n then
-        seen := seen ++ [n]
-        out := out ++ [← queryProcOf ab bv reqs enss]
-    pure out
   -- A `broadcast proof fn`'s conclusion becomes a global axiom. It is
   -- *also* declared as an ordinary procedure, so that a broadcast lemma
   -- whose proof body is in this log gets that body checked rather than
@@ -1791,7 +1583,7 @@ def krate (k : Krate) (ab : Nat := 64)
     | .func _ _ => true
     | _ => false
   return ({ decls := tyDecls ++ bitOpDecls ++ extEqDecls ++ stubF ++ funcDecls ++ defAxioms ++ axioms ++ stubP ++
-              procDecls ++ queryDecls },
+              procDecls },
           demoted ++ axNotes ++ defAxNotes ++ stubFNotes ++ stubPNotes)
 
 end ToCore

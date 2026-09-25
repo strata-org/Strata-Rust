@@ -53,9 +53,7 @@ Two things this reader must get exactly right:
   transparent (`Box`/`Unbox`, trigger and diagnostic markers) are
   annotations with no semantic content, and each says so at its arm.
   Nodes that *are* semantic but whose shape does not fit the fragment's
-  AST are desugared rather than dropped: `AssertBitVector`'s
-  hypothesis/goal lists become the `Assume`s and `Assert`s of one
-  bitvector query.
+  AST are desugared rather than dropped where that is possible at all.
 -/
 
 public section
@@ -293,7 +291,7 @@ private def wrapperHeads : List String :=
    "BinaryOp", "BinaryOpr", "ArithOp", "BitwiseOp", "InequalityOp",
    "RealArithOp", "IeeeFloatBinaryOp", "IeeeFloatUnaryOp", "NullaryOpr",
    "ModeCoercion", "MutRefFutureSourceName", "ArrayKind", "ComputeMode",
-   "AssertQueryMode", "VariantCheck", "FunctionKind", "ItemKind",
+   "VariantCheck", "FunctionKind", "ItemKind",
    "Opaqueness", "DatatypeTransparency", "IntegerTypeBoundKind",
    "TriggerAnnotation", "ArrayLiteralKind", "Primitive"]
 
@@ -758,8 +756,6 @@ private partial def stm (e : SExpr) : M Stm := do
   | "RevealString", _ => return mk (.noop "RevealString")
   | "RevealByteString", _ => return mk (.noop "RevealByteString")
   | "Call", _ => stmCall sp args
-  | "AssertQuery", _ => stmAssertQuery sp args
-  | "AssertBitVector", _ => stmAssertBitVector sp args
   | "Loop", _ => stmLoop sp args
   | "BreakOrContinue", _ =>
     -- Excluded deliberately: the fragment's loop is `Core.loop`, which
@@ -808,40 +804,6 @@ private partial def stmCall (sp : String) (args : List SExpr) : M Stm := do
     | some x => some <$> dest x
     | none => pure none
   return .mk { span := sp } (.call fn typArgs esL d)
-
-/-- `StmX::AssertQuery`: `assert(…) by(nonlinear_arith)` and friends,
-    checked in a context isolated from the surrounding proof.
-
-    `typ_inv_exps` is deliberately *not* ingested: despite its name and
-    doc comment it is not an assumption -- Verus's own AIR generation
-    binds it to `_` (`sst_to_air.rs`) and only `sst_vars.rs` reads it, to
-    compute free variables. It holds the query's *conclusion* in practice,
-    so assuming it inside the query would make the query vacuous.
-    `typ_inv_vars`, which does become an assumption in Verus's encoding,
-    is kept. -/
-private partial def stmAssertQuery (sp : String) (args : List SExpr) : M Stm := do
-  let m ← match ← enumHead (← field args "mode" "AssertQuery") "AssertQueryMode" with
-    | "NonLinear" => pure QueryMode.nonLinear
-    | "BitVector" => pure QueryMode.bitVector
-    | q => throw s!"unknown query mode {q}"
-  let tiv ← identTyps (← field args "typ_inv_vars" "AssertQuery")
-    "typ_inv_vars"
-  let body ← stm (← field args "body" "AssertQuery")
-  return .mk { span := sp } (.assertQuery m tiv body)
-
-/-- `StmX::AssertBitVector`: `assert(…) by(bit_vector)`, whose hypotheses
-    and goals arrive as two expression lists rather than as a statement.
-    Assuming the hypotheses and asserting the goals inside one isolated
-    bitvector query is exactly what that means. -/
-private partial def stmAssertBitVector (sp : String) (args : List SExpr) : M Stm := do
-  let reqs ← (← asList (← field args "requires" "AssertBitVector")
-      "requires").mapM exp
-  let enss ← (← asList (← field args "ensures" "AssertBitVector")
-      "ensures").mapM exp
-  let body := reqs.map (fun r => Stm.mk { span := sp } (.assume r))
-    ++ enss.map (fun e => Stm.mk { span := sp } (.assert e))
-  return .mk { span := sp }
-    (.assertQuery .bitVector [] (.mk { span := sp } (.block body)))
 
 /-- `StmX::Loop`. -/
 private partial def stmLoop (sp : String) (args : List SExpr) : M Stm := do

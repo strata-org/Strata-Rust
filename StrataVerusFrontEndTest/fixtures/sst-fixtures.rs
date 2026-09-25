@@ -190,14 +190,6 @@ proof fn quant_demo(n: u32)
 {
 }
 
-/// An isolated `by(nonlinear_arith)` query: its own contract-only Core
-/// procedure, with the result assumed at the site.
-proof fn sq_nonneg(x: int)
-    ensures x * x >= 0,
-{
-    assert(x * x >= 0) by (nonlinear_arith);
-}
-
 }
 
 fn main() {}
