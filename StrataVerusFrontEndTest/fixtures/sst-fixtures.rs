@@ -50,6 +50,14 @@ fn early(a: u32) -> (r: u32)
     a
 }
 
+/// Test a dead path from an early return.
+fn dead_after_return(a: u32) {
+    if a == 0 {
+        return;
+    }
+    assert(a != 0);
+}
+
 #[verifier::ext_equal]
 struct Pair { a: u32, b: u32 }
 

@@ -123,6 +123,7 @@ proc sst_fixtures.add_checked (a_x, b_x) -> (r_x) pre=3 post=2
 proc sst_fixtures.incr (x_x) -> () pre=2 post=1
 proc sst_fixtures.caller (no_pparam) -> (r_x) pre=0 post=2
 proc sst_fixtures.early (a_x) -> (r_x) pre=2 post=2
+proc sst_fixtures.dead_after_return (a_x) -> () pre=1 post=0
 proc sst_fixtures.swap_pair (p_x) -> (q_x) pre=1 post=2
 proc sst_fixtures.set_field (p_x) -> (q_x) pre=1 post=2
 proc sst_fixtures.set_nested_field (x_x) -> (y_x) pre=1 post=3
@@ -135,7 +136,7 @@ proc sst_fixtures.slice_write (s_x, i_x) -> () pre=2 post=0
 proc sst_fixtures.ext_eq (p_x, q_x, x_x, y_x) -> () pre=7 post=1
 proc sst_fixtures.sq_nonneg (x_x) -> () pre=0 post=1
 proc sst_fixtures.quant_demo (n_x) -> () pre=2 post=1
-proc verus_nl_query_3616568046997394590 (x_x) -> () pre=1 post=1
+proc verus_nl_query_9169647075405052300 (x_x) -> () pre=1 post=1
 [Strata.Core] Type checking succeeded.
 
 typechecks: true

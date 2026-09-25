@@ -63,6 +63,6 @@ private def check : IO Unit := do
       IO.println s!"VC error at {r.obligation.label}: {repr e}"
   IO.println s!"obligations: {results.size}, unproved: {failed}"
 
-/-- info: obligations: 38, unproved: 0 -/
+/-- info: obligations: 39, unproved: 0 -/
 #guard_msgs in
 #eval check
