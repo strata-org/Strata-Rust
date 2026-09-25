@@ -49,14 +49,13 @@ open Strata.Verus.Sst
 
 namespace StrataTest.Verus.SstToCore
 
-private def fixturePath : System.FilePath :=
-  "StrataVerusFrontEndTest" / "fixtures" / "sst-fixtures-sst.vir"
+private def fixtureText : String :=
+  include_str "fixtures/sst-fixtures-sst.vir"
 
 /-- Ingest the fixture, keeping only the fixture crate's own
     declarations (the emission also carries `vstd` broadcast lemmas). -/
 private def ingest : IO Sst.Krate := do
-  let contents ← IO.FS.readFile fixturePath
-  let (k, skipped) ← IO.ofExcept (Reader.krateLenient contents)
+  let (k, skipped) ← IO.ofExcept (Reader.krateLenient fixtureText)
   -- Every skip must be a vstd node: the fixture crate ingests completely.
   for (name, err) in skipped do
     unless name.startsWith "vstd::" do
