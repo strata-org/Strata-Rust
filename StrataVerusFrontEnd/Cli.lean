@@ -35,8 +35,13 @@ The 3-versus-4 distinction is the one that takes care. An SST node the
 reader cannot ingest, or a construct the translation refuses, is a *known
 limitation*: the fragment does not cover it yet and the input is fine. A
 violated internal invariant — a field that its datatype does not declare,
-a call target that should have been a procedure — is a *bug here*. See
-`translationErrorExit`. -/
+a call target that should have been a procedure — is a *bug here*.
+
+The translation draws that line itself: `ToCore.Err` is
+`unsupported`-or-`internal`, and `translationErrorExit` maps the two
+constructors onto codes 4 and 3. Classifying a new refusal is therefore a
+decision made at the `.error` site, where the context is, and the compiler
+insists that one be made. -/
 
 public section
 
@@ -71,28 +76,17 @@ private def summarize (k : Sst.Krate) : IO Unit := do
 private def printKrate (k : Sst.Krate) : IO Unit :=
   IO.println (repr k).pretty
 
-/-- Does `hay` contain `needle`? -/
-private def containsSubstr (hay needle : String) : Bool :=
-  (hay.splitOn needle).length > 1
-
-/-- Exit on a `SstToCore.krate` failure, splitting a fragment limit (4)
-    from a broken invariant (3).
-
-    The translation reports both through one `String`, so the category is
-    read back off the message: a refusal says "fragment", and a
-    `by(bit_vector)` refusal is always about what that prover mode covers.
-    Anything else is a violated invariant, so **the default is the
-    internal-error code** — a message nobody has classified should surface
-    as a bug rather than be filed away as an accepted limitation.
-
-    Reading the category out of prose is a stopgap. The real fix is for
-    `SstToCore` to return a categorized error instead of a `String`; until
-    then, a new refusal must either say "fragment" or be a bug. -/
-private def translationErrorExit {α} (e : String) : IO α :=
-  if containsSubstr e "fragment" || containsSubstr e "by(bit_vector)" then
-    exitKnownLimitation e
-  else
-    exitInternalError e
+/-- Exit on a `ToCore.krate` failure, mapping its category onto the
+    matching code. `ToCore.Err` carries the category, so this is a total
+    match rather than an inference from the wording. -/
+private def translationErrorExit {α} (e : ToCore.Err) : IO α :=
+  match e with
+  -- The framework's own labels ("Known limitation:", "Exception:") announce
+  -- the category, so these pass the bare message rather than `toString`,
+  -- which would state it twice. `internal` still says whose bug it is,
+  -- which "Exception:" alone does not.
+  | .unsupported m => exitKnownLimitation m
+  | .internal m => exitInternalError s!"translation bug: {m}"
 
 /-- `--arch`: the width `usize`/`isize` ranges are generated at. An SST log
     carries no architecture marker (`arch_word_bits` exists only in a

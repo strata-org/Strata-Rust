@@ -168,13 +168,22 @@ about the code under analysis, so it must not be reported as a failure
 found. A solver *timeout* is counted as unproved (2) instead, because
 treating it as a pass would let a slow obligation vanish from the verdict.
 
-Today `SstToCore` reports both categories through one `String`, and
-`Cli.translationErrorExit` recovers the category by looking for the word
-"fragment" in the message; anything unrecognized is treated as an internal
-error, so a new message surfaces as a bug rather than being filed away as
-an accepted limitation. **A new refusal must therefore either say
-"fragment" or genuinely be a bug.** The real fix is a categorized error
-type in `SstToCore`.
+The translation states the category itself. `ToCore.krate` and everything
+under it return `Except ToCore.Err`, where
+
+```lean
+inductive Err where
+  | unsupported (msg : String)   -- a fragment limit; exit 4
+  | internal (msg : String)      -- a bug here; exit 3
+```
+
+and `Cli.translationErrorExit` is a total match over those two
+constructors. So **adding a refusal forces the classification to be made at
+the `.error` site**, where the surrounding context makes it obvious, instead
+of being inferred later from the wording. `Err.withContext` attributes an
+error to an enclosing declaration (`crate::f: …`) without flattening it to
+a string, which is what used to lose the category; `ToString Err` renders
+the category for diagnostics that carry no label of their own.
 
 For debugging the front-end itself there is one dump per stage:
 `--print-sst` prints the ingested `Sst.Krate` (after `--only` pruning)

@@ -18,6 +18,45 @@ namespace ToCore
 
 open Lambda (LMonoTy LExpr)
 
+/-! ## Errors
+
+A failed translation is one of two very different things, and callers need
+to tell them apart: either this front-end does not reach the construct yet,
+or an invariant it relies on did not hold. The category therefore lives in
+the error *type* rather than in the wording of the message -- the CLI maps
+it straight onto an exit code, so recovering it by grepping the prose would
+put the exit code one careless rephrasing away from being wrong. -/
+
+/-- Why a translation failed. -/
+inductive Err where
+  /-- A construct outside the translated fragment. The SST is valid and so
+      is the Rust it came from; this front-end just does not cover it yet.
+      `msg` names the construct, without repeating the category. -/
+  | unsupported (msg : String)
+  /-- An invariant of this translation did not hold -- a write to a field
+      its variant does not declare, a call to something that should have
+      been a procedure. Verus does not emit such an SST, so the bug is
+      here. -/
+  | internal (msg : String)
+  deriving Repr, BEq, Inhabited
+
+/-- The bare message, without the category. -/
+def Err.msg : Err → String
+  | .unsupported m | .internal m => m
+
+/-- Attribute an error to an enclosing declaration, keeping its category.
+    Flattening to a string here is what used to lose the category. -/
+def Err.withContext (ctx : String) : Err → Err
+  | .unsupported m => .unsupported s!"{ctx}: {m}"
+  | .internal m => .internal s!"{ctx}: {m}"
+
+/-- Renders the category with the message, so a diagnostic never has to
+    restate it (and never contradicts it). -/
+instance : ToString Err where
+  toString
+    | .unsupported m => s!"outside the translated fragment: {m}"
+    | .internal m => s!"internal error: {m}"
+
 /-! ## Target-side helpers
 
 Naming, Core datatype declarations, operator application, span metadata and
@@ -103,12 +142,15 @@ def mdOf (sp : VirSpan) : Imperative.MetaData Core.Expression :=
       (.loc (.file ((sp.span.splitOn " (#").headD sp.span)) .none)
 
 /-- Bitvector width and signedness of a fixed-width integer type. -/
-def bvWidthC (t : Typ) : Except String (Nat × Bool) :=
+def bvWidthC (t : Typ) : Except Err (Nat × Bool) :=
   match t.core with
   | .int (.u w) => .ok (w, false)
   | .int (.i w) => .ok (w, true)
-  | .int r => .error s!"by(bit_vector): only fixed-width integer types are supported, got {repr r}"
-  | t' => .error s!"by(bit_vector): non-integer type {repr t'}"
+  | .int r =>
+    .error (.unsupported s!"by(bit_vector) over the non-fixed-width \
+      integer type {repr r}")
+  | t' => .error (.unsupported s!"by(bit_vector) over the non-integer \
+      type {repr t'}")
 
 /-- Apply a binary Core operator: `op l r` = `(op l) r`. -/
 def bin (op : Core.CoreOp) (l r : Core.Expression.Expr) : Core.Expression.Expr :=
@@ -330,7 +372,7 @@ def slicePrim (fn : String) (args : List Core.Expression.Expr) :
     with their core; a `&mut T` is the pair datatype. (`VirToCore.typ`
     refuses `&mut` outside parameter position, which is the difference
     that makes this a separate function rather than a reuse.) -/
-partial def typ : Typ → Except String LMonoTy
+partial def typ : Typ → Except Err LMonoTy
   | .bool => .ok (.tcons "bool" [])
   | .int _ => .ok (.tcons "int" [])
   | .decorate _ t | .boxed t => typ t
@@ -345,7 +387,7 @@ partial def typ : Typ → Except String LMonoTy
     is the door for `Vec`/`Seq`: their operations arrive as
     (external_body / spec) functions with contracts, and the type itself
     is left uninterpreted, so no unsound structure is invented. -/
-def datatypeDef (d : Datatype) : Except String Core.TypeDecl := do
+def datatypeDef (d : Datatype) : Except Err Core.TypeDecl := do
   if d.variants.isEmpty then
     return .con { name := sanitize d.name, params := d.typParams.map sanitize }
   let constrs ← d.variants.mapM fun v => do
@@ -361,8 +403,12 @@ def datatypeDef (d : Datatype) : Except String Core.TypeDecl := do
                   typeArgs := d.typParams.map sanitize,
                   constrs, constrs_ne := h }])
   else
-    .error s!"datatype {d.name} has no constructors, which is outside the \
-      translated fragment"
+    -- Unreachable: the empty case returned above, and `mapM` preserves
+    -- length, so `constrs` is non-empty here. The branch exists only to
+    -- discharge `constrs_ne`; a Verus datatype with no variants is the
+    -- abstract type above, not an error.
+    .error (.internal s!"datatype {d.name}: no constructor built from \
+      {d.variants.length} variant(s)")
 
 /-- Does any of these types mention a `&mut`? Gates the declaration. -/
 partial def usesMutRef : Typ → Bool
@@ -485,7 +531,7 @@ mutual
 /-- Translate an SST expression.
     `ab` is the architecture word width (for `usize`/`isize` clips). -/
 partial def expr (ab : Nat) (env : TEnv) (cur : VarPos) :
-    Exp → Except String Core.Expression.Expr
+    Exp → Except Err Core.Expression.Expr
   | e@(.mk _ _ x) =>
     match x with
     | .const (.bool b) => .ok (if b then .true () else .false ())
@@ -573,7 +619,7 @@ partial def expr (ab : Nat) (env : TEnv) (cur : VarPos) :
 
 /-- Translate an expression list left to right. -/
 partial def exprs (ab : Nat) (env : TEnv) (cur : VarPos) :
-    List Exp → Except String (List Core.Expression.Expr)
+    List Exp → Except Err (List Core.Expression.Expr)
   | [] => pure []
   | e :: es => do
     let n ← expr ab env cur e
@@ -581,7 +627,7 @@ partial def exprs (ab : Nat) (env : TEnv) (cur : VarPos) :
 
 /-- `ast::UnaryOp` applied to its operand. -/
 partial def unary (ab : Nat) (env : TEnv) (cur : VarPos) (op : UnOp) (a : Exp) :
-    Except String Core.Expression.Expr := do
+    Except Err Core.Expression.Expr := do
   match op with
   | .not => return un (.bool .Not) (← expr ab env cur a)
   | .clip range true =>
@@ -616,7 +662,7 @@ partial def unary (ab : Nat) (env : TEnv) (cur : VarPos) (op : UnOp) (a : Exp) :
 
 /-- `ast::UnaryOpr` applied to its operand. -/
 partial def unaryOpr (ab : Nat) (env : TEnv) (cur : VarPos) (op : UnOpr)
-    (a : Exp) : Except String Core.Expression.Expr := do
+    (a : Exp) : Except Err Core.Expression.Expr := do
   match op with
   | .isVariant dt v => return callFn (testerRef dt v) [← expr ab env cur a]
   | .field dt v f =>
@@ -633,12 +679,11 @@ partial def unaryOpr (ab : Nat) (env : TEnv) (cur : VarPos) (op : UnOpr)
     than weakened to `true`: a weakened *assert* would silently stop
     checking an obligation. -/
 partial def hasTypeCond (ab : Nat) (env : TEnv) (cur : VarPos) (t : Typ)
-    (a : Exp) : Except String Core.Expression.Expr := do
+    (a : Exp) : Except Err Core.Expression.Expr := do
   match t.core with
   | .int _ | .bool | .mutRef _ => return typInvOf ab t (← expr ab env cur a)
   | _ =>
-    .error s!"type invariant of {repr t.core} is outside the translated \
-      fragment"
+    .error (.unsupported s!"type invariant of {repr t.core}")
 
 /-- `HasResolved(t)(e)`: every mutable reference reachable in `e` has
     resolved. For a `&mut T` that is "the prophecy equals the current
@@ -646,7 +691,7 @@ partial def hasTypeCond (ab : Nat) (env : TEnv) (cur : VarPos) (t : Typ)
     expires. For a type with no mutable references it is trivially
     true. -/
 partial def hasResolvedCond (ab : Nat) (env : TEnv) (cur : VarPos) (t : Typ)
-    (a : Exp) : Except String Core.Expression.Expr := do
+    (a : Exp) : Except Err Core.Expression.Expr := do
   match t.core with
   | .mutRef _ =>
     let e ← expr ab env cur a
@@ -661,7 +706,7 @@ end
     body: `Assume`s are what the query may take for granted, `Assert`s
     are what it must prove. Any other statement means the query is not a
     pure implication and cannot be moved into its own procedure. -/
-partial def queryParts : Stm → Except String (List Exp × List Exp)
+partial def queryParts : Stm → Except Err (List Exp × List Exp)
   | .mk _ x =>
     match x with
     | .assume e => .ok ([e], [])
@@ -671,7 +716,8 @@ partial def queryParts : Stm → Except String (List Exp × List Exp)
       ss.foldlM (fun (acc : List Exp × List Exp) s => do
         let (r, e) ← queryParts s
         return (acc.1 ++ r, acc.2 ++ e)) ([], [])
-    | _ => .error "query body outside the translated fragment"
+    | _ => .error (.unsupported "a query body that is not a pure \
+        implication")
 
 /-- The variables a statement writes: assignment targets and call
     destinations. A write through `*p` names `p` (its running current is
@@ -729,7 +775,7 @@ but no field updater. -/
 /-- The r-value of an l-value path. `Ctx.cur` renders the root, so inside a
     body a mutable parameter reads its running copy. -/
 partial def placeRead (c : Ctx) :
-    Place → Except String Core.Expression.Expr
+    Place → Except Err Core.Expression.Expr
   | .local v => .ok (.fvar () (c.cur v) none)
   | .deref base => do return mutRefCur (← placeRead c base)
   | .field dt variant fld base => do
@@ -752,21 +798,23 @@ partial def placeRead (c : Ctx) :
     soundness-relevant `Union` form the reader refuses. -/
 partial def placeWrite (c : Ctx) :
     Place → Core.Expression.Expr →
-    Except String (Core.CoreIdent × Core.Expression.Expr)
+    Except Err (Core.CoreIdent × Core.Expression.Expr)
   | .local v, val => .ok (c.cur v, val)
   | .deref base, val => do
     let baseE ← placeRead c base
     placeWrite c base (mutRefMk val (mutRefFut baseE))
   | .field dt variant fld base, val => do
     let some d := c.dts dt
-      | .error s!"write to field {fld}: no declaration for datatype {dt}, \
-          so it is outside the translated fragment"
+      | .error (.unsupported s!"write to field {fld} of datatype {dt}, \
+          which this log does not declare")
     let some vdef := d.variants.find? (·.name == variant)
-      | .error s!"write to field {fld}: datatype {dt} has no variant \
-          {variant}; an abstract datatype has no fields to rebuild, so it is \
-          outside the translated fragment"
+      | .error (.unsupported s!"write to field {fld} of datatype {dt}, \
+          which declares no variant {variant}; an abstract datatype has no \
+          fields to rebuild")
     unless vdef.fields.any (·.1 == fld) do
-      .error s!"variant {variant} of {dt} has no field {fld}"
+      -- Verus type-checked this write, so the field exists in the source;
+      -- if it is missing here, the ingested datatype is wrong.
+      .error (.internal s!"variant {variant} of {dt} has no field {fld}")
     let baseE ← placeRead c base
     let args := vdef.fields.map fun (fn, _) =>
       if fn == fld then val
@@ -781,7 +829,7 @@ partial def placeWrite (c : Ctx) :
 mutual
 
 /-- Translate an SST statement to Core statements. -/
-partial def stm (c : Ctx) : Stm → Except String (List Core.Statement)
+partial def stm (c : Ctx) : Stm → Except Err (List Core.Statement)
   | .mk sp x =>
     let md := mdOf sp
     let ex := expr c.ab c.env c.cur
@@ -814,7 +862,10 @@ partial def stm (c : Ctx) : Stm → Except String (List Core.Statement)
       return setRet ++ checks
     | .call fn typArgs args dest => do
       unless c.isProc fn do
-        .error s!"call to {fn}, which is not an exec/proof procedure"
+        -- SST only makes exec/proof calls statements, and an undeclared
+        -- callee is stubbed as a procedure, so this cannot be reached.
+        .error (.internal s!"call to {fn}, which is not an exec/proof \
+          procedure")
       let inArgs ← args.mapM fun a => do
         return Core.CallArg.inArg (← ex a)
       -- Core's `outArg` binds a variable, not a path, so a call whose
@@ -834,7 +885,7 @@ partial def stm (c : Ctx) : Stm → Except String (List Core.Statement)
                       .nondet md],
                    [Core.CallArg.outArg tmp],
                    [Core.Statement.set root whole md]) :
-          Except String (List Core.Statement ×
+          Except Err (List Core.Statement ×
                          List (Core.CallArg Core.Expression) ×
                          List Core.Statement))
       return pre ++ [Core.Statement.call (monoCallName fn typArgs)
@@ -853,8 +904,8 @@ partial def stm (c : Ctx) : Stm → Except String (List Core.Statement)
         | [] => pure none
         | [d] => (some ·) <$> ex d
         | _ =>
-          .error "loops with multiple decreases measures are outside the \
-            translated fragment"
+          .error (.unsupported "a loop with multiple decreases \
+            measures")
       -- Only an invariant that holds *at entry* is a Core loop
       -- invariant. `ensures`-kind entries (`at_entry := false`) are not,
       -- and assuming one on entry would be unsound; dropping them only
@@ -894,7 +945,7 @@ partial def stm (c : Ctx) : Stm → Except String (List Core.Statement)
 
 /-- Translate a statement list (mutual with `stm` for structural
     termination). -/
-partial def stms (c : Ctx) : List Stm → Except String (List Core.Statement)
+partial def stms (c : Ctx) : List Stm → Except Err (List Core.Statement)
   | [] => pure []
   | s :: ss => do
     let cs ← stm c s
@@ -902,7 +953,7 @@ partial def stms (c : Ctx) : List Stm → Except String (List Core.Statement)
 
 /-- `StmX::Assign`. A `&mut`-typed assignment moves both projections. -/
 partial def assign (c : Ctx) (md : Imperative.MetaData Core.Expression)
-    (lhs : Dest) (rhs : Exp) : Except String (List Core.Statement) := do
+    (lhs : Dest) (rhs : Exp) : Except Err (List Core.Statement) := do
   let val ← expr c.ab c.env c.cur rhs
   let (root, whole) ← placeWrite c lhs.place val
   return [Core.Statement.set root whole md]
@@ -1121,7 +1172,7 @@ def rangePosts (ab : Nat) (f : Function) :
     Immutable parameters and the return variable are already the
     procedure's inputs and output. -/
 def localDecls (f : Function) (c : FuncCheck) :
-    Except String (List Core.Statement) := do
+    Except Err (List Core.Statement) := do
   let mut out : List Core.Statement := []
   for d in c.localDecls do
     match d.kind with
@@ -1157,7 +1208,7 @@ def mutParams (f : Function) : List String :=
     contract keeps naming the input, which is the pre-state value. -/
 def procedureOf (ab : Nat) (dts : String → Option Datatype)
     (isProc : String → Bool) (f : Function) :
-    Except String Core.Procedure := do
+    Except Err Core.Procedure := do
   let inputs ← f.pars.mapM fun p => do return (vid p.name, ← typ p.typ)
   let outputs : List (Core.CoreIdent × LMonoTy) ←
     if isUnitRet f.ret.typ then pure []
@@ -1200,7 +1251,7 @@ def procedureOf (ab : Nat) (dts : String → Option Datatype)
     when it has no definition (`uninterp spec fn`), definitional
     otherwise. Spec functions are the ones applied inside contracts, so
     they must be Core function symbols rather than procedures. -/
-def funcOf (ab : Nat) (f : Function) : Except String Core.Function := do
+def funcOf (ab : Nat) (f : Function) : Except Err Core.Function := do
   let inputs ← f.pars.mapM fun p => do return (vid p.name, ← typ p.typ)
   let output ← typ f.ret.typ
   let body ← match f.specBody with
@@ -1212,7 +1263,7 @@ def funcOf (ab : Nat) (f : Function) : Except String Core.Function := do
 /-- A spec function becomes a Core `func`; an exec/proof function becomes
     a procedure. -/
 def declOf (ab : Nat) (dts : String → Option Datatype)
-    (isProc : String → Bool) (f : Function) : Except String Core.Decl := do
+    (isProc : String → Bool) (f : Function) : Except Err Core.Decl := do
   if f.mode == .spec then
     return Core.Decl.func (← funcOf ab f) (mdOf f.span)
   else
@@ -1232,7 +1283,7 @@ never a wrong verdict. -/
     makes but does not declare. The first observed signature wins; a
     later, differently-typed occurrence of the same name is reported. -/
 def stubFuncs (k : Krate) (declared : String → Bool) :
-    Except String (List Core.Decl × List String) := do
+    Except Err (List Core.Decl × List String) := do
   let mut out : List Core.Decl := []
   let mut seen : List String := []
   let mut notes : List String := []
@@ -1247,7 +1298,7 @@ def stubFuncs (k : Krate) (declared : String → Bool) :
       return Core.Decl.func
         { name := cid fn, typeArgs := tvs.map sanitize,
           isConstr := false, inputs, output, body := none } ∅ :
-        Except String Core.Decl) with
+        Except Err Core.Decl) with
     | .ok d => out := out ++ [d]
     | .error e => notes := notes ++ [s!"{fn}: {e}"]
   return (out, notes)
@@ -1255,7 +1306,7 @@ def stubFuncs (k : Krate) (declared : String → Bool) :
 /-- Contract-free Core procedures for the exec/proof calls the crate
     makes but does not declare. -/
 def stubProcs (k : Krate) (declared : String → Bool) :
-    Except String (List Core.Decl × List String) := do
+    Except Err (List Core.Decl × List String) := do
   let mut out : List Core.Decl := []
   let mut seen : List String := []
   let mut notes : List String := []
@@ -1276,7 +1327,7 @@ def stubProcs (k : Krate) (declared : String → Bool) :
         { header := { name := cid name, typeArgs := [], inputs, outputs },
           spec := { preconditions := [], postconditions := [] },
           body := .structured [] } ∅ :
-        Except String Core.Decl) with
+        Except Err Core.Decl) with
     | .ok d => out := out ++ [d]
     | .error e => notes := notes ++ [s!"{fn}: {e}"]
   return (out, notes)
@@ -1329,7 +1380,7 @@ def axiomInstances (k : Krate) (f : Function) (body : Exp) :
     assumes globally: one universally quantified axiom per ground type
     instantiation (or one outright when the lemma is monomorphic). -/
 def axiomsOf (ab : Nat) (k : Krate) (f : Function) :
-    Except String (List Core.Decl) := do
+    Except Err (List Core.Decl) := do
   let some (bps, body) := f.broadcastAxiom | return []
   let env : TEnv := fun v => (bps.map (fun p => (p.name, p.typ))).lookup v
   let bodyE ← expr ab env vid body
@@ -1347,7 +1398,7 @@ def axiomsOf (ab : Nat) (k : Krate) (f : Function) :
     uninterpreted and its definition becomes one universally quantified
     axiom per ground instantiation observed at a call site. -/
 def defAxiomsOf (ab : Nat) (k : Krate) (f : Function) :
-    Except String (List Core.Decl) := do
+    Except Err (List Core.Decl) := do
   let some b := f.specBody | return []
   let env := envOf f
   let bodyE ← expr ab env vid b
@@ -1380,7 +1431,7 @@ partial def freeVarsQ (acc : List (String × Typ)) : Exp → List (String × Typ
 
 /-- The `Bv<w>.<Op>` factory op for a binary operator at the operand
     type. -/
-def bvBinOpName (op : BinOp) (operandTy : Typ) : Except String String := do
+def bvBinOpName (op : BinOp) (operandTy : Typ) : Except Err String := do
   let (w, signed) ← bvWidthC operandTy
   let suffix ← match op, signed with
     | .add, _ => pure "Add"
@@ -1392,15 +1443,13 @@ def bvBinOpName (op : BinOp) (operandTy : Typ) : Except String String := do
     | .shl, _ => pure "Shl"
     | .shr, false => pure "UShr"
     | .shr, true =>
-      .error "by(bit_vector): arithmetic shift-right is not in the \
-        translated fragment"
+      .error (.unsupported "by(bit_vector) arithmetic shift-right")
     | .le, false => pure "ULe" | .le, true => pure "SLe"
     | .lt, false => pure "ULt" | .lt, true => pure "SLt"
     | .ge, false => pure "UGe" | .ge, true => pure "SGe"
     | .gt, false => pure "UGt" | .gt, true => pure "SGt"
     | o, _ =>
-      .error s!"by(bit_vector): operator {repr o} is not in the translated \
-        fragment"
+      .error (.unsupported s!"by(bit_vector) operator {repr o}")
   return s!"Bv{w}.{suffix}"
 
 /-- Bitvector-mode rendering: variables keep their names (the query
@@ -1408,7 +1457,7 @@ def bvBinOpName (op : BinOp) (operandTy : Typ) : Except String String := do
     at their annotated width, and operators the width- and
     signedness-explicit `Bv<w>.*` factory ops. A same-width clip is the
     identity, since those ops are already modular at the width. -/
-partial def exprBv : Exp → Except String Core.Expression.Expr
+partial def exprBv : Exp → Except Err Core.Expression.Expr
   | e@(.mk _ ty x) =>
     match x with
     | .const (.bool b) => .ok (if b then .true () else .false ())
@@ -1422,11 +1471,9 @@ partial def exprBv : Exp → Except String Core.Expression.Expr
       let (wa, _) ← bvWidthC a.typ
       let wc ← match range with
         | .u w | .i w => pure w
-        | r => .error s!"by(bit_vector): clip to {repr r} is not in the \
-            translated fragment"
+        | r => .error (.unsupported s!"by(bit_vector) clip to {repr r}")
       if wa != wc then
-        .error "by(bit_vector): width-changing casts are not in the \
-          translated fragment"
+        .error (.unsupported "by(bit_vector) width-changing cast")
       exprBv a
     | .binary .eq l r => do return .eq () (← exprBv l) (← exprBv r)
     | .binary .ne l r => do
@@ -1440,8 +1487,8 @@ partial def exprBv : Exp → Except String Core.Expression.Expr
     | .ite a b c => do
       return .ite () (← exprBv a) (← exprBv b) (← exprBv c)
     | _ =>
-      .error s!"by(bit_vector): expression outside the translated \
-        fragment: {(repr e).pretty}"
+      .error (.unsupported s!"by(bit_vector) expression \
+        {(repr e).pretty}")
 
 
 /-- Deterministic name for a query, so the site and the emitted procedure
@@ -1454,7 +1501,7 @@ def queryName (bv : Bool) (reqs enss : List Exp) : String :=
     requires the hypotheses, checked ensures the conclusions, and the
     body empty — so the VCG proves the implication from nothing else. -/
 def queryProcOf (ab : Nat) (bv : Bool) (reqs enss : List Exp) :
-    Except String Core.Decl := do
+    Except Err Core.Decl := do
   let fvs := (reqs ++ enss).foldl freeVarsQ []
   let inputs ← fvs.mapM fun (v, t) => do
     let ty ← if bv then
@@ -1497,7 +1544,7 @@ def queryProcOf (ab : Nat) (bv : Bool) (reqs enss : List Exp) :
     suffer, never a wrong verdict — and both are reported. -/
 def krate (k : Krate) (ab : Nat := 64)
     (demotable : String → Bool := fun _ => false) :
-    Except String (Core.Program × List String) := do
+    Except Err (Core.Program × List String) := do
   let declared : String → Bool := fun n =>
     k.functions.any fun f => f.name == n || sanitize f.name == n
   let isProc : String → Bool := fun n =>
@@ -1565,7 +1612,7 @@ def krate (k : Krate) (ab : Nat := 64)
     | .ok ds => .ok (ds, none)
     | .error e =>
       if demotable f.name then .ok ([], some f.name)
-      else .error s!"{f.name}: {e}"
+      else .error (e.withContext f.name)
   let axioms := (axiomsAndNotes.map (·.1)).flatten
   let axNotes := axiomsAndNotes.filterMap (·.2)
   -- Definitional axioms for polymorphic spec functions with bodies.
@@ -1576,7 +1623,7 @@ def krate (k : Krate) (ab : Nat := 64)
     | .ok ds => .ok (ds, none)
     | .error e =>
       if demotable f.name then .ok ([], some f.name)
-      else .error s!"{f.name}: {e}"
+      else .error (e.withContext f.name)
   let defAxioms := (defAxiomsAndNotes.map (·.1)).flatten
   let defAxNotes := defAxiomsAndNotes.filterMap (·.2)
   -- Monomorphized procedure instances: Core procedures cannot stay
@@ -1615,8 +1662,8 @@ def krate (k : Krate) (ab : Nat := 64)
         -- so that callers still type-check against the declaration.
         match declOf ab dts isProc { f with specBody := none, check := none } with
         | .ok d => .ok (d, some f.name)
-        | .error e' => .error s!"{f.name}: {e'}"
-      else .error s!"{f.name}: {e}"
+        | .error e' => .error (e'.withContext f.name)
+      else .error (e.withContext f.name)
   let decls := declsAndNotes.map (·.1)
   let demoted := declsAndNotes.filterMap (·.2)
   let (stubF, stubFNotes) ← stubFuncs k declared
