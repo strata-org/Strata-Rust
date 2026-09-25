@@ -10,7 +10,7 @@ public import Strata.Languages.Core.Program
 
 /-! # VIR-SST → Strata Core translation -/
 
-@[expose] public section
+public section
 
 namespace Strata.Verus.Sst
 
@@ -41,7 +41,7 @@ inductive Err where
   deriving Repr, BEq, Inhabited
 
 /-- The bare message, without the category. -/
-def Err.msg : Err → String
+private def Err.msg : Err → String
   | .unsupported m | .internal m => m
 
 /-- Attribute an error to an enclosing declaration, keeping its category.
@@ -68,11 +68,11 @@ independent of which VIR stage the source came from. -/
     emitted name is identifier-legal. -/
 /- TODO: I'm certain this isn't properly injective
     and can cause identifier collisions. -/
-def sanitize (s : String) : String :=
+private def sanitize (s : String) : String :=
   (((s.replace "::" ".").replace "~" "_").replace "%" "_")
 
 /-- A Core identifier from a (sanitized) name. -/
-def cid (name : String) : Core.CoreIdent := ⟨sanitize name, ()⟩
+private def cid (name : String) : Core.CoreIdent := ⟨sanitize name, ()⟩
 
 /-! ## Datatype naming
 
@@ -84,21 +84,21 @@ distinct datatypes and same-named fields across variants never clash,
 mirroring the scheme the Laurel target used. -/
 
 /-- The constructor function name (datatype-prefixed for global uniqueness). -/
-def ctorName (dt variant : String) : String := s!"{sanitize dt}_{sanitize variant}"
+private def ctorName (dt variant : String) : String := s!"{sanitize dt}_{sanitize variant}"
 
 /-- The field name inside a constructor (variant-prefixed so same-named
     fields of different variants get distinct selectors). -/
-def fieldName (variant field : String) : String := s!"{sanitize variant}_{field}"
+private def fieldName (variant field : String) : String := s!"{sanitize variant}_{field}"
 
 /-- The tester reference `T..is<Ctor>`. -/
-def testerRef (dt variant : String) : String := s!"{sanitize dt}..is{ctorName dt variant}"
+private def testerRef (dt variant : String) : String := s!"{sanitize dt}..is{ctorName dt variant}"
 
 /-- The unchecked (bang) selector reference `T..<field>!`. -/
-def selectorRef (dt variant field : String) : String :=
+private def selectorRef (dt variant field : String) : String :=
   s!"{sanitize dt}..{fieldName variant field}!"
 
 /-- Substitute type parameters in a VIR type. -/
-def substTyp (θ : List (String × Typ)) : Typ → Typ
+private def substTyp (θ : List (String × Typ)) : Typ → Typ
   | .typParam n => ((θ.lookup n).getD (.typParam n))
   | .datatype dt args => .datatype dt (args.map (substTyp θ))
   | .decorate d inner => .decorate d (substTyp θ inner)
@@ -108,7 +108,7 @@ def substTyp (θ : List (String × Typ)) : Typ → Typ
   | t => t
 
 /-- Is a VIR type free of type parameters? -/
-def typGround : Typ → Bool
+private def typGround : Typ → Bool
   | .typParam _ => false
   | .datatype _ args => args.attach.all fun ⟨a, _⟩ => typGround a
   | .slice elem => typGround elem
@@ -119,14 +119,14 @@ def typGround : Typ → Bool
 
 /-- Instance suffix for a ground type instantiation (deterministic;
     shared by instance emission and call-site mangling). -/
-def instSuffix (tys : List Typ) : String :=
+private def instSuffix (tys : List Typ) : String :=
   if tys.isEmpty then "" else s!"_inst{(toString (repr tys)).hash}"
 
 /-- The (possibly instance-mangled) procedure name for a call: a call to
     a polymorphic procedure at ground type arguments targets the
     monomorphized instance (Core procedures cannot stay polymorphic
     through CallElim — type variables would leak into the VCs). -/
-def monoCallName (fn : String) (tys : List Typ) : String :=
+private def monoCallName (fn : String) (tys : List Typ) : String :=
   if tys.isEmpty || !tys.all typGround then sanitize fn
   else sanitize fn ++ instSuffix tys
 
@@ -135,7 +135,7 @@ def monoCallName (fn : String) (tys : List Typ) : String :=
     Verus printer gives line:column form, not byte offsets, so the span
     text travels as the location's URI (with the macro-context suffix
     dropped) — diagnostics then show the original Rust position. -/
-def mdOf (sp : VirSpan) : Imperative.MetaData Core.Expression :=
+private def mdOf (sp : VirSpan) : Imperative.MetaData Core.Expression :=
   if sp.span.isEmpty then ∅
   else
     Imperative.MetaData.ofProvenance
@@ -153,26 +153,26 @@ def bvWidthC (t : Typ) : Except Err (Nat × Bool) :=
       type {repr t'}")
 
 /-- Apply a binary Core operator: `op l r` = `(op l) r`. -/
-def bin (op : Core.CoreOp) (l r : Core.Expression.Expr) : Core.Expression.Expr :=
+private def bin (op : Core.CoreOp) (l r : Core.Expression.Expr) : Core.Expression.Expr :=
   .app () (.app () (Core.coreOpExpr op) l) r
 
 /-- Apply a unary Core operator. -/
-def un (op : Core.CoreOp) (e : Core.Expression.Expr) : Core.Expression.Expr :=
+private def un (op : Core.CoreOp) (e : Core.Expression.Expr) : Core.Expression.Expr :=
   .app () (Core.coreOpExpr op) e
 
 /-- A numeric (integer) binary operator expression. -/
-def numBin (k : Core.NumericOpKind) (l r : Core.Expression.Expr) : Core.Expression.Expr :=
+private def numBin (k : Core.NumericOpKind) (l r : Core.Expression.Expr) : Core.Expression.Expr :=
   bin (.numeric ⟨.int, k⟩) l r
 
 /-- Apply a named Core function (constructor / tester / selector, or any
     generated `op`) to arguments, left to right. Zero args yields the bare
     symbol (a nullary constructor). -/
-def callFn (name : String) (args : List Core.Expression.Expr) : Core.Expression.Expr :=
+private def callFn (name : String) (args : List Core.Expression.Expr) : Core.Expression.Expr :=
   args.foldl (fun acc a => .app () acc a) (.op () name none)
 
 /-- Inclusive `(lo?, hi?)` bounds of a VIR integer range, at word width
     `ab` (for `usize`/`isize`). -/
-def rangeBounds (ab : Nat) : IntRange → (Option Int × Option Int)
+private def rangeBounds (ab : Nat) : IntRange → (Option Int × Option Int)
   | .int => (none, none)
   | .nat => (some 0, none)
   | .u b => (some 0, some (2 ^ b - 1))
@@ -182,7 +182,7 @@ def rangeBounds (ab : Nat) : IntRange → (Option Int × Option Int)
   | .char => (some 0, some 1114111)  -- Unicode scalar values (0..=0x10FFFF)
 
 /-- `lo <= e && e <= hi` (or the applicable one-sided part) for a range. -/
-def rangeCond (ab : Nat) (r : IntRange) (e : Core.Expression.Expr) : Option Core.Expression.Expr :=
+private def rangeCond (ab : Nat) (r : IntRange) (e : Core.Expression.Expr) : Option Core.Expression.Expr :=
   let (lo?, hi?) := rangeBounds ab r
   let loC := lo?.map (fun lo => numBin .Le (.intConst () lo) e)
   let hiC := hi?.map (fun hi => numBin .Le e (.intConst () hi))
@@ -193,7 +193,7 @@ def rangeCond (ab : Nat) (r : IntRange) (e : Core.Expression.Expr) : Option Core
   | none, none => none
 
 /-- Is this the unit type? -/
-def isUnitRet (t : Typ) : Bool :=
+private def isUnitRet (t : Typ) : Bool :=
   match t.core with
   /- Rust's unit is the 0-arity tuple, which Verus names `tuple%0` (`def.rs`). -/
   | .datatype path _ => path.endsWith "tuple%0"
@@ -202,7 +202,7 @@ def isUnitRet (t : Typ) : Bool :=
 /-- Close a named free variable into a bound variable (locally nameless).
 TODO: this strategy is quadratic in binder depth
 -/
-def closeFvar (x : Core.CoreIdent) (k : Nat) : Core.Expression.Expr → Core.Expression.Expr
+private def closeFvar (x : Core.CoreIdent) (k : Nat) : Core.Expression.Expr → Core.Expression.Expr
   | .fvar m y ty => if y == x then .bvar m k else .fvar m y ty
   | .app m f a => .app m (closeFvar x k f) (closeFvar x k a)
   | .ite m c t e => .ite m (closeFvar x k c) (closeFvar x k t) (closeFvar x k e)
@@ -212,7 +212,7 @@ def closeFvar (x : Core.CoreIdent) (k : Nat) : Core.Expression.Expr → Core.Exp
   | e => e
 
 /-- Two's-complement bitvector literal at the given width. -/
-def bvLit (i : Int) (w : Nat) : Core.Expression.Expr :=
+private def bvLit (i : Int) (w : Nat) : Core.Expression.Expr :=
   let m : Int := 2 ^ w
   let v := ((i % m) + m) % m
   .const () (.bitvecConst w (BitVec.ofNat w v.toNat))
@@ -228,7 +228,7 @@ locals `x!` and `x@`. `vname` escapes each sigil to a distinct
 `_`-prefixed digraph and doubles a literal `_`, so it is injective — and
 so the derived `_cur`/`_fut`/`_c` suffixes cannot collide with a user
 variable either (a source `x_cur` escapes to `x__cur`). -/
-def vname (s : String) : String :=
+private def vname (s : String) : String :=
   let s := s.replace "_" "__"
   let s := (s.replace "::" ".").replace "~" "_t"
   let s := (s.replace "%" "_p").replace "!" "_x"
@@ -239,23 +239,23 @@ def vname (s : String) : String :=
   | [] => "v"
 
 /-- A Core identifier for an SST variable. -/
-def vid (v : String) : Core.CoreIdent := ⟨vname v, ()⟩
+private def vid (v : String) : Core.CoreIdent := ⟨vname v, ()⟩
 
 /-- The body-local copy of a *mutable* parameter. Core procedure inputs
     are immutable, so a parameter SST declares `mutable` gets a local
     seeded from the input; the contract keeps naming the input, which is
     the pre-state value. (This has nothing to do with references — a
     `fn f(mut x: u32)` needs it for the same reason.) -/
-def runId (v : String) : Core.CoreIdent := ⟨vname v ++ "_c", ()⟩
+private def runId (v : String) : Core.CoreIdent := ⟨vname v ++ "_c", ()⟩
 
 /-- How to render a variable at the current position: the identity in a
     contract (`FuncDeclSst` states `requires` and `ensures` over the
     pre-state parameters, i.e. the inputs), and `runId` for a mutable
     parameter inside a body, where writes land. -/
-abbrev VarPos := String → Core.CoreIdent
+private abbrev VarPos := String → Core.CoreIdent
 
 /-- The types of the variables in scope (parameters, return, locals). -/
-abbrev TEnv := String → Option Typ
+private abbrev TEnv := String → Option Typ
 
 /-! ## Mutable references are ordinary values
 
@@ -276,24 +276,24 @@ invariant. -/
     A Rust path always sanitizes to contain a `.` (Verus prints paths as
     `krate::segments`), so the bare name cannot collide with a user
     datatype. -/
-def mutRefName : String := "MutRef"
+private def mutRefName : String := "MutRef"
 
 /-- The `&mut` pair's declaration, emitted when the module uses one. -/
-def mutRefDatatype : Datatype :=
+private def mutRefDatatype : Datatype :=
   { name := mutRefName, typParams := ["T"],
     variants := [{ name := mutRefName,
                    fields := [("cur", .typParam "T"), ("fut", .typParam "T")] }] }
 
 /-- `MutRef(cur, fut)`. -/
-def mutRefMk (cur fut : Core.Expression.Expr) : Core.Expression.Expr :=
+private def mutRefMk (cur fut : Core.Expression.Expr) : Core.Expression.Expr :=
   callFn (ctorName mutRefName mutRefName) [cur, fut]
 
 /-- `*e` — the value the reference holds at this point. -/
-def mutRefCur (e : Core.Expression.Expr) : Core.Expression.Expr :=
+private def mutRefCur (e : Core.Expression.Expr) : Core.Expression.Expr :=
   callFn (selectorRef mutRefName mutRefName "cur") [e]
 
 /-- `*final(e)` — the prophesied value at the end of the borrow. -/
-def mutRefFut (e : Core.Expression.Expr) : Core.Expression.Expr :=
+private def mutRefFut (e : Core.Expression.Expr) : Core.Expression.Expr :=
   callFn (selectorRef mutRefName mutRefName "fut") [e]
 
 /-! ## Extensional equality
@@ -307,11 +307,11 @@ like any other uninterpreted functions. -/
 /-- The reserved name for `=~=` at a given depth. `verus_`-prefixed like
     the ambient bitwise operators, so it cannot collide with a Rust path
     (which always sanitizes to contain a `.`). -/
-def extEqName (deep : Bool) : String :=
+private def extEqName (deep : Bool) : String :=
   if deep then "verus_ext_eq_deep" else "verus_ext_eq"
 
 /-- `ext_eq(l, r)` at the requested depth. -/
-def extEq (deep : Bool) (l r : Core.Expression.Expr) : Core.Expression.Expr :=
+private def extEq (deep : Bool) (l r : Core.Expression.Expr) : Core.Expression.Expr :=
   callFn (extEqName deep) [l, r]
 
 /-! ## Slices are sequences
@@ -331,19 +331,19 @@ field reads, which use the unchecked selector for the same reason. -/
 
 /-- Core's built-in sequence sort (`Core.seqTy`, spelled out here so this
     module does not depend on the factory). -/
-def seqTy (elem : LMonoTy) : LMonoTy := .tcons "Sequence" [elem]
+private def seqTy (elem : LMonoTy) : LMonoTy := .tcons "Sequence" [elem]
 
 /-- `Sequence.length(s)`. -/
-def seqLength (s : Core.Expression.Expr) : Core.Expression.Expr :=
+private def seqLength (s : Core.Expression.Expr) : Core.Expression.Expr :=
   callFn "Sequence.length" [s]
 
 /-- `Sequence.select!(s, i)` — total, with the bounds obligation coming
     from SST's own `Assert`. -/
-def seqSelect (s i : Core.Expression.Expr) : Core.Expression.Expr :=
+private def seqSelect (s i : Core.Expression.Expr) : Core.Expression.Expr :=
   callFn "Sequence.select!" [s, i]
 
 /-- `Sequence.update(s, i, v)`. -/
-def seqUpdate (s i v : Core.Expression.Expr) : Core.Expression.Expr :=
+private def seqUpdate (s i v : Core.Expression.Expr) : Core.Expression.Expr :=
   callFn "Sequence.update" [s, i, v]
 
 /-- vstd's *uninterpreted* slice primitives, given their Core sequence
@@ -359,7 +359,7 @@ def seqUpdate (s i v : Core.Expression.Expr) : Core.Expression.Expr :=
     the two are unrelated symbols and no slice access can be shown in
     bounds. Specifications written over `s@` instead reach Core through
     `vstd::seq`, which has no shim yet. -/
-def slicePrim (fn : String) (args : List Core.Expression.Expr) :
+private def slicePrim (fn : String) (args : List Core.Expression.Expr) :
     Option Core.Expression.Expr :=
   match fn, args with
   | "vstd::slice::spec_slice_len", [s] => some (seqLength s)
@@ -372,7 +372,7 @@ def slicePrim (fn : String) (args : List Core.Expression.Expr) :
     with their core; a `&mut T` is the pair datatype. (`VirToCore.typ`
     refuses `&mut` outside parameter position, which is the difference
     that makes this a separate function rather than a reuse.) -/
-def typ : Typ → Except Err LMonoTy
+private def typ : Typ → Except Err LMonoTy
   | .bool => .ok (.tcons "bool" [])
   | .int _ => .ok (.tcons "int" [])
   | .decorate _ t | .boxed t => typ t
@@ -387,7 +387,7 @@ def typ : Typ → Except Err LMonoTy
     is the door for `Vec`/`Seq`: their operations arrive as
     (external_body / spec) functions with contracts, and the type itself
     is left uninterpreted, so no unsound structure is invented. -/
-def datatypeDef (d : Datatype) : Except Err Core.TypeDecl := do
+private def datatypeDef (d : Datatype) : Except Err Core.TypeDecl := do
   if d.variants.isEmpty then
     return .con { name := sanitize d.name, params := d.typParams.map sanitize }
   let constrs ← d.variants.mapM fun v => do
@@ -411,7 +411,7 @@ def datatypeDef (d : Datatype) : Except Err Core.TypeDecl := do
       {d.variants.length} variant(s)")
 
 /-- Does any of these types mention a `&mut`? Gates the declaration. -/
-def usesMutRef : Typ → Bool
+private def usesMutRef : Typ → Bool
   | .mutRef _ => true
   | .datatype _ args => args.attach.any fun ⟨a, _⟩ => usesMutRef a
   | .slice elem => usesMutRef elem
@@ -421,14 +421,14 @@ def usesMutRef : Typ → Bool
 /-- Signed truncation to `b` bits, matching M0's `IntRange.wrap`: with
     `r := iv mod 2^b` (euclidean, non-negative), the value is `r` below
     the sign boundary and `r - 2^b` above it. -/
-def signedWrap (iv : Core.Expression.Expr) (b : Nat) : Core.Expression.Expr :=
+private def signedWrap (iv : Core.Expression.Expr) (b : Nat) : Core.Expression.Expr :=
   let m : Int := 2 ^ b
   let r := numBin .Mod iv (.intConst () m)
   .ite () (numBin .Lt r (.intConst () (2 ^ (b - 1)))) r
     (numBin .Sub r (.intConst () m))
 
 /-- The type parameters a type mentions. -/
-def typParamsOf : Typ → List String
+private def typParamsOf : Typ → List String
   | .typParam n => [n]
   | .datatype _ args => args.flatMap typParamsOf
   | .decorate _ t | .boxed t | .mutRef t | .slice t => typParamsOf t
@@ -444,7 +444,7 @@ def typParamsOf : Typ → List String
     The name arrives *unescaped*, as in `mkQuant`: one `vname` has to
     produce both the printed binder label and the free variable
     `closeFvar` looks for. -/
-def mkLet (n : String) (ty : LMonoTy) (v body : Core.Expression.Expr) :
+private def mkLet (n : String) (ty : LMonoTy) (v body : Core.Expression.Expr) :
     Core.Expression.Expr :=
   .app () (.abs () (vname n) (some ty) (closeFvar (vid n) 0 body)) v
 
@@ -452,7 +452,7 @@ def mkLet (n : String) (ty : LMonoTy) (v body : Core.Expression.Expr) :
     names arrive *unescaped*, because the same `vname` must produce both
     the printed binder label and the free variable `closeFvar` looks for —
     escaping twice would leave the body's occurrences open. -/
-def mkQuant (qk : Lambda.QuantifierKind) (binders : List (String × LMonoTy))
+private def mkQuant (qk : Lambda.QuantifierKind) (binders : List (String × LMonoTy))
     (body : Core.Expression.Expr) : Core.Expression.Expr :=
   binders.foldr (fun (n, ty) acc =>
     .quant () qk (vname n) (some ty) (LExpr.noTrigger ())
@@ -463,7 +463,7 @@ def mkQuant (qk : Lambda.QuantifierKind) (binders : List (String × LMonoTy))
     projections, and everything else is unconstrained here (a datatype's
     field ranges come from `dtInvariantAxioms` instead). Shared by
     `HasType` and the range preconditions on parameters. -/
-def typInvOf (ab : Nat) : Typ → Core.Expression.Expr →
+private def typInvOf (ab : Nat) : Typ → Core.Expression.Expr →
     Core.Expression.Expr
   -- Matching `t`'s own constructors, with the two decoration wrappers
   -- stripped here, rather than matching `t.core`: the result is the same,
@@ -497,7 +497,7 @@ def typInvOf (ab : Nat) : Typ → Core.Expression.Expr →
 
     `fuel` bounds the expansion so that a recursive datatype terminates;
     stopping early only loses facts. -/
-def typInvDeep (ab : Nat) (dts : String → Option Datatype)
+private def typInvDeep (ab : Nat) (dts : String → Option Datatype)
     (fuel : Nat) (t : Typ) (e : Core.Expression.Expr) :
     Core.Expression.Expr :=
   let conj := fun (a b : Core.Expression.Expr) =>
@@ -538,7 +538,7 @@ mutual
 
 /-- Translate an SST expression.
     `ab` is the architecture word width (for `usize`/`isize` clips). -/
-def expr (ab : Nat) (env : TEnv) (cur : VarPos) :
+private def expr (ab : Nat) (env : TEnv) (cur : VarPos) :
     Exp → Except Err Core.Expression.Expr
   | e@(.mk _ _ x) =>
     match x with
@@ -623,7 +623,7 @@ def expr (ab : Nat) (env : TEnv) (cur : VarPos) :
         binders body'
 
 /-- Translate an expression list left to right. -/
-def exprs (ab : Nat) (env : TEnv) (cur : VarPos) :
+private def exprs (ab : Nat) (env : TEnv) (cur : VarPos) :
     List Exp → Except Err (List Core.Expression.Expr)
   | [] => pure []
   | e :: es => do
@@ -633,7 +633,7 @@ def exprs (ab : Nat) (env : TEnv) (cur : VarPos) :
 /-- `exprs` over a named-field payload (`ctor` fields). Written as an
     explicit recursion because recursing through the pair's `.2` under a
     list combinator leaves a termination goal `attach` does not close. -/
-def exprsPairs (ab : Nat) (env : TEnv) (cur : VarPos) :
+private def exprsPairs (ab : Nat) (env : TEnv) (cur : VarPos) :
     List (String × Exp) → Except Err (List Core.Expression.Expr)
   | [] => pure []
   | (_, e) :: es => do
@@ -644,7 +644,7 @@ def exprsPairs (ab : Nat) (env : TEnv) (cur : VarPos) :
     the nesting `sst::BndX::Let` means. The binder *values* are translated
     in `env`, not in the extended environment: SST names are unique, so a
     later value cannot capture an earlier binder. -/
-def mkLets (ab : Nat) (env : TEnv) (cur : VarPos) :
+private def mkLets (ab : Nat) (env : TEnv) (cur : VarPos) :
     List (String × Exp) → Core.Expression.Expr →
     Except Err Core.Expression.Expr
   | [], body => pure body
@@ -653,7 +653,7 @@ def mkLets (ab : Nat) (env : TEnv) (cur : VarPos) :
     return mkLet n (← typ v.typ) (← expr ab env cur v) inner
 
 /-- `ast::UnaryOp` applied to its operand. -/
-def unary (ab : Nat) (env : TEnv) (cur : VarPos) (op : UnOp) (a : Exp) :
+private def unary (ab : Nat) (env : TEnv) (cur : VarPos) (op : UnOp) (a : Exp) :
     Except Err Core.Expression.Expr := do
   match op with
   | .not => return un (.bool .Not) (← expr ab env cur a)
@@ -688,7 +688,7 @@ def unary (ab : Nat) (env : TEnv) (cur : VarPos) (op : UnOp) (a : Exp) :
   | .length => return seqLength (← expr ab env cur a)
 
 /-- `ast::UnaryOpr` applied to its operand. -/
-def unaryOpr (ab : Nat) (env : TEnv) (cur : VarPos) (op : UnOpr)
+private def unaryOpr (ab : Nat) (env : TEnv) (cur : VarPos) (op : UnOpr)
     (a : Exp) : Except Err Core.Expression.Expr := do
   match op with
   | .isVariant dt v => return callFn (testerRef dt v) [← expr ab env cur a]
@@ -705,7 +705,7 @@ def unaryOpr (ab : Nat) (env : TEnv) (cur : VarPos) (op : UnOpr)
     type whose invariant this encoding does not model is refused rather
     than weakened to `true`: a weakened *assert* would silently stop
     checking an obligation. -/
-def hasTypeCond (ab : Nat) (env : TEnv) (cur : VarPos) (t : Typ)
+private def hasTypeCond (ab : Nat) (env : TEnv) (cur : VarPos) (t : Typ)
     (a : Exp) : Except Err Core.Expression.Expr := do
   match t.core with
   | .int _ | .bool | .mutRef _ => return typInvOf ab t (← expr ab env cur a)
@@ -717,7 +717,7 @@ def hasTypeCond (ab : Nat) (env : TEnv) (cur : VarPos) (t : Typ)
     value" — the statement that fulfills the prophecy when the borrow
     expires. For a type with no mutable references it is trivially
     true. -/
-def hasResolvedCond (ab : Nat) (env : TEnv) (cur : VarPos) (t : Typ)
+private def hasResolvedCond (ab : Nat) (env : TEnv) (cur : VarPos) (t : Typ)
     (a : Exp) : Except Err Core.Expression.Expr := do
   match t.core with
   | .mutRef _ =>
@@ -733,7 +733,7 @@ end
     body: `Assume`s are what the query may take for granted, `Assert`s
     are what it must prove. Any other statement means the query is not a
     pure implication and cannot be moved into its own procedure. -/
-def queryParts : Stm → Except Err (List Exp × List Exp)
+private def queryParts : Stm → Except Err (List Exp × List Exp)
   | .mk _ x =>
     match x with
     | .assume e => .ok ([e], [])
@@ -749,7 +749,7 @@ def queryParts : Stm → Except Err (List Exp × List Exp)
 /-- The variables a statement writes: assignment targets and call
     destinations. A write through `*p` names `p` (its running current is
     what changes). -/
-def assignedInStm : Stm → List String
+private def assignedInStm : Stm → List String
   | .mk _ x =>
     match x with
     | .assign lhs _ => [lhs.place.root]
@@ -771,7 +771,7 @@ def assignedInStm : Stm → List String
 
 /-- What the statement translation needs beyond the expression
     translation. -/
-structure Ctx where
+private structure Ctx where
   /-- Architecture word width for `usize`/`isize`. -/
   ab : Nat
   env : TEnv
@@ -803,7 +803,7 @@ but no field updater. -/
 
 /-- The r-value of an l-value path. `Ctx.cur` renders the root, so inside a
     body a mutable parameter reads its running copy. -/
-def placeRead (c : Ctx) :
+private def placeRead (c : Ctx) :
     Place → Except Err Core.Expression.Expr
   | .local v => .ok (.fvar () (c.cur v) none)
   | .deref base => do return mutRefCur (← placeRead c base)
@@ -825,7 +825,7 @@ def placeRead (c : Ctx) :
     that variant: Rust's typing guarantees it for a struct field, and for
     an enum accessor Verus attaches a variant check whose
     soundness-relevant `Union` form the reader refuses. -/
-def placeWrite (c : Ctx) :
+private def placeWrite (c : Ctx) :
     Place → Core.Expression.Expr →
     Except Err (Core.CoreIdent × Core.Expression.Expr)
   | .local v, val => .ok (c.cur v, val)
@@ -858,7 +858,7 @@ def placeWrite (c : Ctx) :
 mutual
 
 /-- Translate an SST statement to Core statements. -/
-def stm (c : Ctx) : Stm → Except Err (List Core.Statement)
+private def stm (c : Ctx) : Stm → Except Err (List Core.Statement)
   | .mk sp x =>
     let md := mdOf sp
     let ex := expr c.ab c.env c.cur
@@ -974,14 +974,14 @@ def stm (c : Ctx) : Stm → Except Err (List Core.Statement)
 
 /-- Translate a statement list (mutual with `stm` for structural
     termination). -/
-def stms (c : Ctx) : List Stm → Except Err (List Core.Statement)
+private def stms (c : Ctx) : List Stm → Except Err (List Core.Statement)
   | [] => pure []
   | s :: ss => do
     let cs ← stm c s
     return cs ++ (← stms c ss)
 
 /-- `StmX::Assign`. A `&mut`-typed assignment moves both projections. -/
-def assign (c : Ctx) (md : Imperative.MetaData Core.Expression)
+private def assign (c : Ctx) (md : Imperative.MetaData Core.Expression)
     (lhs : Dest) (rhs : Exp) : Except Err (List Core.Statement) := do
   let val ← expr c.ab c.env c.cur rhs
   let (root, whole) ← placeWrite c lhs.place val
@@ -998,7 +998,7 @@ bitwise operators are used. -/
 mutual
 
 /-- Spec-function applications with their type arguments. -/
-def callsInExp : Exp → List (String × List Typ × List Typ × Typ)
+private def callsInExp : Exp → List (String × List Typ × List Typ × Typ)
   | .mk _ ty x =>
     match x with
     | .call fn tys args =>
@@ -1016,14 +1016,14 @@ def callsInExp : Exp → List (String × List Typ × List Typ × Typ)
     binders). Written as an explicit recursion because recursing through
     the pair's `.2` under a list combinator leaves a termination goal that
     `attach` does not close. -/
-def callsInExpPairs :
+private def callsInExpPairs :
     List (String × Exp) → List (String × List Typ × List Typ × Typ)
   | [] => []
   | (_, e) :: rest => callsInExp e ++ callsInExpPairs rest
 
 /-- Exec/proof calls (`StmX::Call`) with their type arguments, argument
     types and result type (`none` for a unit-returning call). -/
-def callsInStm : Stm → List (String × List Typ × List Typ × Option Typ)
+private def callsInStm : Stm → List (String × List Typ × List Typ × Option Typ)
   | .mk _ x =>
     match x with
     | .call fn tys args dest =>
@@ -1038,7 +1038,7 @@ def callsInStm : Stm → List (String × List Typ × List Typ × Option Typ)
     | _ => []
 
 /-- Spec-function applications anywhere inside a statement. -/
-def specCallsInStm : Stm → List (String × List Typ × List Typ × Typ)
+private def specCallsInStm : Stm → List (String × List Typ × List Typ × Typ)
   | .mk _ x =>
     match x with
     | .assert e | .assume e => callsInExp e
@@ -1061,7 +1061,7 @@ def specCallsInStm : Stm → List (String × List Typ × List Typ × Typ)
 
 /-- Isolated queries inside a statement (bitvector flag, hypotheses,
     conclusions). -/
-def queriesInStm : Stm → List (Bool × List Exp × List Exp)
+private def queriesInStm : Stm → List (Bool × List Exp × List Exp)
   | .mk _ x =>
     match x with
     | .assertQuery m _ b =>
@@ -1077,7 +1077,7 @@ def queriesInStm : Stm → List (Bool × List Exp × List Exp)
     | _ => []
 
 /-- Does an expression use an ambient bitwise operator? -/
-def usesBitsExp : Exp → Bool
+private def usesBitsExp : Exp → Bool
   | .mk _ _ x =>
     match x with
     | .binary op l r =>
@@ -1095,12 +1095,12 @@ def usesBitsExp : Exp → Bool
     | _ => false
 
 /-- `usesBitsExp` over a named-field payload (see `callsInExpPairs`). -/
-def usesBitsExpPairs : List (String × Exp) → Bool
+private def usesBitsExpPairs : List (String × Exp) → Bool
   | [] => false
   | (_, e) :: rest => usesBitsExp e || usesBitsExpPairs rest
 
 /-- Which extensional-equality depths an expression uses. -/
-def extEqsInExp : Exp → List Bool
+private def extEqsInExp : Exp → List Bool
   | .mk _ _ x =>
     match x with
     | .binaryOpr (.extEq deep _) l r =>
@@ -1115,12 +1115,12 @@ def extEqsInExp : Exp → List Bool
     | _ => []
 
 /-- `extEqsInExp` over a named-field payload (see `callsInExpPairs`). -/
-def extEqsInExpPairs : List (String × Exp) → List Bool
+private def extEqsInExpPairs : List (String × Exp) → List Bool
   | [] => []
   | (_, e) :: rest => extEqsInExp e ++ extEqsInExpPairs rest
 
 /-- Does a statement use an ambient bitwise operator? -/
-def usesBitsStm : Stm → Bool
+private def usesBitsStm : Stm → Bool
   | .mk _ x =>
     match x with
     | .assert e | .assume e => usesBitsExp e
@@ -1144,7 +1144,7 @@ def usesBitsStm : Stm → Bool
 end
 
 /-- Which extensional-equality depths a statement uses. -/
-def extEqsInStm : Stm → List Bool
+private def extEqsInStm : Stm → List Bool
   | .mk _ x =>
     match x with
     | .assert e | .assume e => extEqsInExp e
@@ -1165,7 +1165,7 @@ def extEqsInStm : Stm → List Bool
 
 /-- Every expression a function states or runs (contracts, spec body,
     broadcast conclusion). -/
-def exprsOf (f : Function) : List Exp :=
+private def exprsOf (f : Function) : List Exp :=
   f.decl.reqs ++ f.decl.enss ++ (f.specBody.map ([·])).getD [] ++
   (f.broadcastAxiom.map (fun b => [b.2])).getD [] ++
   (f.check.map (fun c => c.reqs ++ c.postCondition.ensExps)).getD []
@@ -1181,13 +1181,13 @@ def refsOf (f : Function) : List String :=
     |>.eraseDups
 
 /-- Every spec-function application the crate makes. -/
-def allSpecCalls (k : Krate) : List (String × List Typ × List Typ × Typ) :=
+private def allSpecCalls (k : Krate) : List (String × List Typ × List Typ × Typ) :=
   k.functions.flatMap fun f =>
     (exprsOf f).flatMap callsInExp ++
       (f.check.map (fun c => specCallsInStm c.body)).getD []
 
 /-- Every exec/proof call the crate makes. -/
-def allProcCalls (k : Krate) :
+private def allProcCalls (k : Krate) :
     List (String × List Typ × List Typ × Option Typ) :=
   k.functions.flatMap fun f =>
     (f.check.map (fun c => callsInStm c.body)).getD []
@@ -1195,7 +1195,7 @@ def allProcCalls (k : Krate) :
 /-! ## Declarations -/
 
 /-- The type environment of a function: parameters, return, locals. -/
-def envOf (f : Function) : TEnv :=
+private def envOf (f : Function) : TEnv :=
   let entries :=
     f.pars.map (fun p => (p.name, p.typ)) ++ [(f.ret.name, f.ret.typ)] ++
     (f.check.map (fun c => c.localDecls.map (fun d => (d.ident, d.typ)))).getD []
@@ -1207,7 +1207,7 @@ def envOf (f : Function) : TEnv :=
     *is* the final value of a well-typed place. A caller can discharge
     either — SST materializes an `assume has_type(&mut T)(tmp)` before
     every `&mut` argument. -/
-def rangePres (ab : Nat) (dts : String → Option Datatype) (f : Function) :
+private def rangePres (ab : Nat) (dts : String → Option Datatype) (f : Function) :
     List (Core.CoreLabel × Core.Procedure.Check) :=
   f.pars.filterMap fun p =>
     match typInvDeep ab dts 4 p.typ (.fvar () (vid p.name) none) with
@@ -1217,7 +1217,7 @@ def rangePres (ab : Nat) (dts : String → Option Datatype) (f : Function) :
 
 /-- The free range postcondition of a bounded return: in range by Rust's
     typing, which is the type invariant Verus provides at call sites. -/
-def rangePosts (ab : Nat) (f : Function) :
+private def rangePosts (ab : Nat) (f : Function) :
     List (Core.CoreLabel × Core.Procedure.Check) :=
   match f.ret.typ.core with
   | .int r =>
@@ -1231,7 +1231,7 @@ def rangePosts (ab : Nat) (f : Function) :
     per *mutable* parameter, because Core inputs are immutable (`runId`).
     Immutable parameters and the return variable are already the
     procedure's inputs and output. -/
-def localDecls (f : Function) (c : FuncCheck) :
+private def localDecls (f : Function) (c : FuncCheck) :
     Except Err (List Core.Statement) := do
   let mut out : List Core.Statement := []
   for d in c.localDecls do
@@ -1250,7 +1250,7 @@ def localDecls (f : Function) (c : FuncCheck) :
 
 /-- The parameters SST declares `mutable`, which are the ones the body
     reads and writes through a local copy. -/
-def mutParams (f : Function) : List String :=
+private def mutParams (f : Function) : List String :=
   (f.check.map fun c => c.localDecls.filterMap fun d =>
     match d.kind with
     | .param true => some d.ident
@@ -1311,7 +1311,7 @@ def procedureOf (ab : Nat) (dts : String → Option Datatype)
     when it has no definition (`uninterp spec fn`), definitional
     otherwise. Spec functions are the ones applied inside contracts, so
     they must be Core function symbols rather than procedures. -/
-def funcOf (ab : Nat) (f : Function) : Except Err Core.Function := do
+private def funcOf (ab : Nat) (f : Function) : Except Err Core.Function := do
   let inputs ← f.pars.mapM fun p => do return (vid p.name, ← typ p.typ)
   let output ← typ f.ret.typ
   let body ← match f.specBody with
@@ -1322,7 +1322,7 @@ def funcOf (ab : Nat) (f : Function) : Except Err Core.Function := do
 
 /-- A spec function becomes a Core `func`; an exec/proof function becomes
     a procedure. -/
-def declOf (ab : Nat) (dts : String → Option Datatype)
+private def declOf (ab : Nat) (dts : String → Option Datatype)
     (isProc : String → Bool) (f : Function) : Except Err Core.Decl := do
   if f.mode == .spec then
     return Core.Decl.func (← funcOf ab f) (mdOf f.span)
@@ -1342,7 +1342,7 @@ never a wrong verdict. -/
 /-- Uninterpreted Core functions for the spec applications the crate
     makes but does not declare. The first observed signature wins; a
     later, differently-typed occurrence of the same name is reported. -/
-def stubFuncs (k : Krate) (declared : String → Bool) :
+private def stubFuncs (k : Krate) (declared : String → Bool) :
     Except Err (List Core.Decl × List String) := do
   let mut out : List Core.Decl := []
   let mut seen : List String := []
@@ -1365,7 +1365,7 @@ def stubFuncs (k : Krate) (declared : String → Bool) :
 
 /-- Contract-free Core procedures for the exec/proof calls the crate
     makes but does not declare. -/
-def stubProcs (k : Krate) (declared : String → Bool) :
+private def stubProcs (k : Krate) (declared : String → Bool) :
     Except Err (List Core.Decl × List String) := do
   let mut out : List Core.Decl := []
   let mut seen : List String := []
@@ -1396,7 +1396,7 @@ def stubProcs (k : Krate) (declared : String → Bool) :
 
 /-- Order spec functions so that a definition precedes its users (Core
     resolves references in declaration order). -/
-def topoOrder (fns : List Function) : List Function := Id.run do
+private def topoOrder (fns : List Function) : List Function := Id.run do
   let names := fns.map (·.name)
   let deps := fun (f : Function) =>
     (exprsOf f).flatMap callsInExp |>.map (·.1) |>.filter (names.contains ·)
@@ -1418,7 +1418,7 @@ def topoOrder (fns : List Function) : List Function := Id.run do
     taken from call sites (anywhere in the crate) of the functions its
     conclusion mentions. Core axioms are monomorphic; a lemma with no
     ground instance contributes nothing, which is sound. -/
-def axiomInstances (k : Krate) (f : Function) (body : Exp) :
+private def axiomInstances (k : Krate) (f : Function) (body : Exp) :
     List (List (String × Typ)) := Id.run do
   let pats := (callsInExp body).filterMap fun (fn, tys, _, _) =>
     let names := tys.filterMap fun t =>
@@ -1439,7 +1439,7 @@ def axiomInstances (k : Krate) (f : Function) (body : Exp) :
 /-- Core axioms for a `broadcast proof fn`, whose conclusion Verus
     assumes globally: one universally quantified axiom per ground type
     instantiation (or one outright when the lemma is monomorphic). -/
-def axiomsOf (ab : Nat) (k : Krate) (f : Function) :
+private def axiomsOf (ab : Nat) (k : Krate) (f : Function) :
     Except Err (List Core.Decl) := do
   let some (bps, body) := f.broadcastAxiom | return []
   let env : TEnv := fun v => (bps.map (fun p => (p.name, p.typ))).lookup v
@@ -1457,7 +1457,7 @@ def axiomsOf (ab : Nat) (k : Krate) (f : Function) :
     SMT has no polymorphic `define-fun`, so the function is emitted
     uninterpreted and its definition becomes one universally quantified
     axiom per ground instantiation observed at a call site. -/
-def defAxiomsOf (ab : Nat) (k : Krate) (f : Function) :
+private def defAxiomsOf (ab : Nat) (k : Krate) (f : Function) :
     Except Err (List Core.Decl) := do
   let some b := f.specBody | return []
   let env := envOf f
@@ -1481,7 +1481,7 @@ mutual
 /-- Every variable occurrence in the query fragment, in the order the
     traversal meets them, with the type its occurrence is annotated
     with. `freeVarsQ` is the deduplicated view. -/
-def varOccursQ : Exp → List (String × Typ)
+private def varOccursQ : Exp → List (String × Typ)
   | .mk _ ty x =>
     match x with
     | .var v | .varLoc v | .varAtPre v => [(v, ty)]
@@ -1493,7 +1493,7 @@ def varOccursQ : Exp → List (String × Typ)
     | _ => []
 
 /-- `varOccursQ` over a named-field payload (see `callsInExpPairs`). -/
-def varOccursQPairs : List (String × Exp) → List (String × Typ)
+private def varOccursQPairs : List (String × Exp) → List (String × Typ)
   | [] => []
   | (_, e) :: rest => varOccursQ e ++ varOccursQPairs rest
 
@@ -1506,14 +1506,14 @@ end
     the accumulator, so that the recursion is plainly structural: with an
     accumulator no parameter stays fixed, and the termination checker has
     nothing to descend on. -/
-def freeVarsQ (acc : List (String × Typ)) (e : Exp) : List (String × Typ) :=
+private def freeVarsQ (acc : List (String × Typ)) (e : Exp) : List (String × Typ) :=
   (varOccursQ e).foldl
     (fun seen (v, ty) => if seen.any (·.1 == v) then seen else seen ++ [(v, ty)])
     acc
 
 /-- The `Bv<w>.<Op>` factory op for a binary operator at the operand
     type. -/
-def bvBinOpName (op : BinOp) (operandTy : Typ) : Except Err String := do
+private def bvBinOpName (op : BinOp) (operandTy : Typ) : Except Err String := do
   let (w, signed) ← bvWidthC operandTy
   let suffix ← match op, signed with
     | .add, _ => pure "Add"
@@ -1539,7 +1539,7 @@ def bvBinOpName (op : BinOp) (operandTy : Typ) : Except Err String := do
     at their annotated width, and operators the width- and
     signedness-explicit `Bv<w>.*` factory ops. A same-width clip is the
     identity, since those ops are already modular at the width. -/
-def exprBv : Exp → Except Err Core.Expression.Expr
+private def exprBv : Exp → Except Err Core.Expression.Expr
   | e@(.mk _ ty x) =>
     match x with
     | .const (.bool b) => .ok (if b then .true () else .false ())
@@ -1575,14 +1575,14 @@ def exprBv : Exp → Except Err Core.Expression.Expr
 
 /-- Deterministic name for a query, so the site and the emitted procedure
     agree by content with no translation state. -/
-def queryName (bv : Bool) (reqs enss : List Exp) : String :=
+private def queryName (bv : Bool) (reqs enss : List Exp) : String :=
   let kind := if bv then "bv" else "nl"
   s!"verus_{kind}_query_{(toString (repr (reqs, enss))).hash}"
 
 /-- The isolated query procedure: inputs are the query's free variables,
     requires the hypotheses, checked ensures the conclusions, and the
     body empty — so the VCG proves the implication from nothing else. -/
-def queryProcOf (ab : Nat) (bv : Bool) (reqs enss : List Exp) :
+private def queryProcOf (ab : Nat) (bv : Bool) (reqs enss : List Exp) :
     Except Err Core.Decl := do
   let fvs := (reqs ++ enss).foldl freeVarsQ []
   let inputs ← fvs.mapM fun (v, t) => do

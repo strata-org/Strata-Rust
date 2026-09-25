@@ -44,7 +44,7 @@ partial def format : SExpr → Std.Format
 instance : Std.ToFormat SExpr := ⟨format⟩
 
 /-- Is this atom a keyword (`:name`)? -/
-def isKeyword : SExpr → Bool
+private def isKeyword : SExpr → Bool
   | .atom s => s.startsWith ":"
   | .list _ => false
 
@@ -60,7 +60,7 @@ end SExpr
 
 namespace SExprParser
 
-structure State where
+private structure State where
   input : String
   pos : String.Pos.Raw := {}
 
@@ -148,7 +148,7 @@ partial def parseSExprs (input : String) : Except String (List SExpr) := do
   go { input } []
 
 /-- Parse exactly one S-expression. -/
-def parseSExpr (input : String) : Except String SExpr := do
+private def parseSExpr (input : String) : Except String SExpr := do
   match ← parseSExprs input with
   | [e] => return e
   | es => throw s!"expected one S-expression, found {es.length}"

@@ -64,10 +64,10 @@ namespace Strata.Verus.Sst
 
 namespace Reader
 
-abbrev M := Except String
+private abbrev M := Except String
 
 /-- Look up a `:keyword` field in a derived-struct node's argument list. -/
-def field? (args : List SExpr) (name : String) : Option SExpr :=
+private def field? (args : List SExpr) (name : String) : Option SExpr :=
   let rec go : List SExpr → Option SExpr
     | .atom a :: v :: rest =>
       if a == ":" ++ name then some v else go (v :: rest)
@@ -75,13 +75,13 @@ def field? (args : List SExpr) (name : String) : Option SExpr :=
     | [] => none
   go args
 
-def field (args : List SExpr) (name what : String) : M SExpr :=
+private def field (args : List SExpr) (name what : String) : M SExpr :=
   match field? args name with
   | some v => return v
   | none => throw s!"{what}: missing :{name} field"
 
 /-- `(Head args…)` split. -/
-def headed (e : SExpr) (what : String) : M (String × List SExpr) := do
+private def headed (e : SExpr) (what : String) : M (String × List SExpr) := do
   match e with
   | .list (.atom h :: args) => return (h, args)
   | _ => throw s!"{what}: expected a headed list, got {Std.format e}"
@@ -91,28 +91,28 @@ def headed (e : SExpr) (what : String) : M (String × List SExpr) := do
     -- and dropped arguments have already cost us a soundness bug (e2e
     finding #9: overflow obligations annotated on `ArithOp`); a new
     payload must be handled, never ignored. -/
-def enumHead (e : SExpr) (what : String) : M String := do
+private def enumHead (e : SExpr) (what : String) : M String := do
   let (h, args) ← headed e what
   unless args.isEmpty do
     throw s!"{what} {h} carries arguments the reader would drop: {Std.format e}"
   return h
 
-def asAtom (e : SExpr) (what : String) : M String := do
+private def asAtom (e : SExpr) (what : String) : M String := do
   match e with
   | .atom a => return a
   | _ => throw s!"{what}: expected an atom, got {Std.format e}"
 
-def asList (e : SExpr) (what : String) : M (List SExpr) := do
+private def asList (e : SExpr) (what : String) : M (List SExpr) := do
   match e with
   | .list es => return es
   | _ => throw s!"{what}: expected a list, got {Std.format e}"
 
-def asString (e : SExpr) (what : String) : M String := do
+private def asString (e : SExpr) (what : String) : M String := do
   match e.asString? with
   | some s => return s
   | none => throw s!"{what}: expected a quoted string, got {Std.format e}"
 
-def asNat (e : SExpr) (what : String) : M Nat := do
+private def asNat (e : SExpr) (what : String) : M Nat := do
   let a ← asAtom e what
   match a.toNat? with
   | some n => return n
@@ -122,18 +122,18 @@ def asNat (e : SExpr) (what : String) : M Nat := do
     construct it rejected. Shows the node itself rather than a
     hand-written summary, which could drift from what the printer emits;
     truncated so one deeply nested operand cannot bury the message. -/
-def brief (e : SExpr) (limit : Nat := 100) : String :=
+private def brief (e : SExpr) (limit : Nat := 100) : String :=
   let s := toString (Std.format e)
   if s.length <= limit then s else (s.take limit).toString ++ " …"
 
-def option? (e : SExpr) : Option SExpr :=
+private def option? (e : SExpr) : Option SExpr :=
   match e with
   | .atom "None" => none
   | _ => some e
 
 /-- A `Dt` (datatype reference): `(Path atom)` or `(Tuple n)`, the latter
     named `tuple%<n>` to match Verus's internal tuple naming. -/
-def dtName (e : SExpr) : M String := do
+private def dtName (e : SExpr) : M String := do
   match e with
   | .atom p => return p
   | .list [.atom "Path", .atom p] => return p
@@ -141,19 +141,19 @@ def dtName (e : SExpr) : M String := do
   | _ => throw s!"malformed datatype reference {Std.format e}"
 
 /-- `(FunX :path crate::foo::bar)` → the path string. -/
-def funName (e : SExpr) : M String := do
+private def funName (e : SExpr) : M String := do
   let (h, args) ← headed e "FunX"
   if h != "FunX" then throw s!"expected FunX, got {h}"
   asAtom (← field args "path" "FunX") "FunX path"
 
-def mode (e : SExpr) : M Mode := do
+private def mode (e : SExpr) : M Mode := do
   match ← asAtom e "Mode" with
   | "Spec" => return .spec
   | "Proof" => return .proof
   | "Exec" => return .exec
   | m => throw s!"unknown mode {m}"
 
-def intRange (e : SExpr) : M IntRange := do
+private def intRange (e : SExpr) : M IntRange := do
   let (h, args) ← headed e "IntRange"
   match h, args with
   | "Int", [] => return .int
@@ -166,7 +166,7 @@ def intRange (e : SExpr) : M IntRange := do
   | _, _ => throw s!"unknown IntRange {h}"
 
 
-def constant (h : String) (args : List SExpr) : M Constant := do
+private def constant (h : String) (args : List SExpr) : M Constant := do
   match h, args with
   | "Bool", [.atom "true"] => return .bool true
   | "Bool", [.atom "false"] => return .bool false
@@ -181,7 +181,7 @@ def constant (h : String) (args : List SExpr) : M Constant := do
 
 SST's type language is `vir::ast`'s. -/
 
-partial def typ (e : SExpr) : M Typ := do
+private partial def typ (e : SExpr) : M Typ := do
   match e with
   | .list (.atom "Bool" :: []) => return .bool
   | .list (.atom "Int" :: [r]) => return .int (← intRange r)
@@ -220,7 +220,7 @@ partial def typ (e : SExpr) : M Typ := do
 
 /-- A datatype: `(DatatypeX :name … :typ_params … :variants …)`, possibly
     span-wrapped. Fields are `(-> name (tuple typ mode visibility))`. -/
-def datatype (e : SExpr) : M (Option Datatype) := do
+private def datatype (e : SExpr) : M (Option Datatype) := do
   let (span, x) ← match e with
     | .list [.atom "@", sp, x] => pure (← asString sp "datatype span", x)
     | _ => pure ("", e)
@@ -252,7 +252,7 @@ def datatype (e : SExpr) : M (Option Datatype) := do
 
 /-- Best-effort datatype stub: name and type parameters only (used when
     the full parse fails — the stub becomes an abstract Core type). -/
-def datatypeStub (e : SExpr) : Except String (Option Datatype) := do
+private def datatypeStub (e : SExpr) : Except String (Option Datatype) := do
   let x := match e with
     | .list [.atom "@", _, x] => x
     | x => x
@@ -272,7 +272,7 @@ def datatypeStub (e : SExpr) : Except String (Option Datatype) := do
 /-- Enum renders the SST printer heads with their type name. None of
     these names is a *variant* the parse functions below match on, so
     stripping the head is unambiguous. -/
-def wrapperHeads : List String :=
+private def wrapperHeads : List String :=
   ["Typ", "IntRange", "IntegerTypeBitwidth", "TypDecoration", "Dt",
    "Constant", "Quant", "Exp", "Stm", "Bnd", "CallFun", "InternalFun",
    "CallTarget", "VarIdentDisambiguate", "VarAt", "LocalDeclKind",
@@ -289,12 +289,12 @@ def wrapperHeads : List String :=
     guarded on the keyword field, so the *type* node
     `(Datatype (Path p) args decorations)` -- which has no keywords -- is
     left alone. -/
-def xStructs : List (String × String) :=
+private def xStructs : List (String × String) :=
   [("Fun", ":path"), ("Datatype", ":name")]
 
 /-- Map an SST render onto the shapes the parse functions target: strip
     the enum type-name heads and restore the dropped struct `X`es. -/
-partial def normalize : SExpr → SExpr
+private partial def normalize : SExpr → SExpr
   | .atom a => .atom a
   | .list es => Id.run do
     let mut es := es.map normalize
@@ -321,7 +321,7 @@ function transcribed; the constants are `def.rs`'s `SUFFIX_*` and
 `*_SEPARATOR`. -/
 
 /-- The suffix a `VarIdentDisambiguate` contributes. -/
-def disambSuffix (e : SExpr) : M String := do
+private def disambSuffix (e : SExpr) : M String := do
   let (h, args) ← headed e "VarIdentDisambiguate"
   let num : M Nat := asNat (args[0]?.getD (.atom "?")) s!"{h} id"
   match h with
@@ -353,7 +353,7 @@ def disambSuffix (e : SExpr) : M String := do
 /-- `(VarIdent "name" (Disambiguate …))` → the flattened name Verus's
     `unique_var_name` produces, which is exactly the name a `VarBinder`
     renders with. -/
-def varIdent (e : SExpr) : M String := do
+private def varIdent (e : SExpr) : M String := do
   let (h, args) ← headed e "VarIdent"
   if h != "VarIdent" then throw s!"expected VarIdent, got {h}"
   let name ← asString (args[0]?.getD (.atom "")) "VarIdent name"
@@ -370,7 +370,7 @@ def varIdent (e : SExpr) : M String := do
 
     Not for `Binder` (as opposed to `VarBinder`) names — a constructor's
     field label is a plain `Ident`, never a `VarIdent`. -/
-def binderName (e : SExpr) : M String := do
+private def binderName (e : SExpr) : M String := do
   match e with
   | .atom v => return v
   | node => varIdent node
@@ -381,11 +381,11 @@ def binderName (e : SExpr) : M String := do
     It is *not* filtered out: SST passes a matching dummy argument at
     every call site, so dropping the parameter would desynchronize the
     arity of a call from its callee. -/
-def dummyParamName : String := "no%param"
+private def dummyParamName : String := "no%param"
 
 /-- Strip a `Spanned` wrapper, returning the span string (empty when
     absent). -/
-def spanned (e : SExpr) : M (String × SExpr) := do
+private def spanned (e : SExpr) : M (String × SExpr) := do
   match e with
   | .list [.atom "@", sp, x] => return (← asString sp "span", x)
   | _ => return ("", e)
@@ -394,7 +394,7 @@ def spanned (e : SExpr) : M (String × SExpr) := do
     are always present in an SST log (the printer elides them only in
     `no_span`/`no_type` mode, which `--log vir-sst` does not use), so a
     missing type is an error rather than a guess. -/
-def spannedTyped (e : SExpr) : M (String × SExpr × Typ) := do
+private def spannedTyped (e : SExpr) : M (String × SExpr × Typ) := do
   match e with
   | .list [.atom "@@", sp, x, t] =>
     return (← asString sp "span", x, ← typ t)
@@ -402,13 +402,13 @@ def spannedTyped (e : SExpr) : M (String × SExpr × Typ) := do
     throw s!"expected a span/type-annotated node, got {Std.format e}"
 
 /-- A `(tuple a b)` pair. -/
-def pair (e : SExpr) (what : String) : M (SExpr × SExpr) := do
+private def pair (e : SExpr) (what : String) : M (SExpr × SExpr) := do
   match e with
   | .list [.atom "tuple", a, b] => return (a, b)
   | _ => throw s!"{what}: expected a pair, got {Std.format e}"
 
 /-- A `Vec<(UniqueIdent, Typ)>`, as in a loop's `typ_inv_vars`. -/
-def identTyps (e : SExpr) (what : String) : M (List (String × Typ)) := do
+private def identTyps (e : SExpr) (what : String) : M (List (String × Typ)) := do
   (← asList e what).mapM fun p => do
     let (v, t) ← pair p what
     return (← varIdent v, ← typ t)
@@ -417,7 +417,7 @@ def identTyps (e : SExpr) (what : String) : M (List (String × Typ)) := do
 
 /-- `ast::UnaryOp`. `none` marks an operator the reader treats as the
     identity, so the caller returns the operand unchanged. -/
-def unOp (e : SExpr) : M (Option UnOp) := do
+private def unOp (e : SExpr) : M (Option UnOp) := do
   let (h, args) ← headed e "UnaryOp"
   match h with
   | "Not" => return some .not
@@ -451,7 +451,7 @@ def unOp (e : SExpr) : M (Option UnOp) := do
   | _ => throw s!"unary operator outside the ingested fragment: {brief e}"
 
 /-- `ast::UnaryOpr`. `none` marks a transparent annotation. -/
-def unOpr (e : SExpr) : M (Option UnOpr) := do
+private def unOpr (e : SExpr) : M (Option UnOpr) := do
   let (h, args) ← headed e "UnaryOpr"
   let arg0 (what : String) : M SExpr :=
     match args[0]? with
@@ -495,7 +495,7 @@ def unOpr (e : SExpr) : M (Option UnOpr) := do
     in. Unlike the VIR AST, SST carries no overflow annotation on the
     operator: the obligation has already been materialized as a separate
     `Assert (HasType …)` statement. -/
-def binOp (e : SExpr) : M BinOp := do
+private def binOp (e : SExpr) : M BinOp := do
   let (h, args) ← headed e "BinaryOp"
   match h, args with
   | "And", [] => return .and
@@ -544,7 +544,7 @@ def binOp (e : SExpr) : M BinOp := do
   | _, _ => throw s!"binary operator outside the ingested fragment: {brief e}"
 
 /-- `ast::BinaryOpr`. -/
-def binOpr (e : SExpr) : M BinOpr := do
+private def binOpr (e : SExpr) : M BinOpr := do
   let (h, args) ← headed e "BinaryOpr"
   match h, args with
   | "ExtEq", [deep, t] =>
@@ -553,7 +553,7 @@ def binOpr (e : SExpr) : M BinOpr := do
     throw s!"binary type operator outside the ingested fragment: {brief e}"
 
 /-- `ast::Quant`, rendered by a custom impl as `(Forall)`/`(Exists)`. -/
-def quantKind (e : SExpr) : M QuantKind := do
+private def quantKind (e : SExpr) : M QuantKind := do
   match ← enumHead e "Quant" with
   | "Forall" => return .forall'
   | "Exists" => return .exists'
@@ -564,14 +564,14 @@ def quantKind (e : SExpr) : M QuantKind := do
 mutual
 
 /-- An `sst::Exp`: `(@@ "span" x typ)`. -/
-partial def exp (e : SExpr) : M Exp := do
+private partial def exp (e : SExpr) : M Exp := do
   let (sp, x, t) ← spannedTyped e
   expBody sp t x
 
 /-- An `sst::ExpX` under a known span and type. Split out so the
     transparent operators can rebuild their operand at the *outer*
     annotation. -/
-partial def expBody (sp : String) (t : Typ) (e : SExpr) : M Exp := do
+private partial def expBody (sp : String) (t : Typ) (e : SExpr) : M Exp := do
   let mk (x : ExpX) : Exp := .mk { span := sp } t x
   let (h, args) ← headed e "ExpX"
   match h, args with
@@ -628,7 +628,7 @@ partial def expBody (sp : String) (t : Typ) (e : SExpr) : M Exp := do
     throw s!"expression outside the ingested fragment: {h}/{args.length}"
 
 /-- `sst::Bnd`: the binding forms of `ExpX::Bind`. -/
-partial def bind (sp : String) (t : Typ) (bnd body : SExpr) : M Exp := do
+private partial def bind (sp : String) (t : Typ) (bnd body : SExpr) : M Exp := do
   let (_, b) ← spanned bnd
   let (h, args) ← headed b "Bnd"
   match h, args with
@@ -652,7 +652,7 @@ partial def bind (sp : String) (t : Typ) (bnd body : SExpr) : M Exp := do
   | _, _ => throw s!"binder outside the ingested fragment: {h}"
 
 /-- `sst::CallFun`, the callee of a spec-level call. -/
-partial def callFun (e : SExpr) : M CallFun := do
+private partial def callFun (e : SExpr) : M CallFun := do
   let (h, args) ← headed e "CallFun"
   match h with
   | "Fun" =>
@@ -687,7 +687,7 @@ end
     `VarLoc` nodes, but the printer's `var_locs_to_bare_vars` means an
     inner base can render as `Var`, and either way it names the same
     variable. -/
-partial def place (e : Exp) : M Place := do
+private partial def place (e : Exp) : M Place := do
   match e with
   | .mk _ _ (.varLoc v) | .mk _ _ (.var v) => return .local v
   | .mk _ _ (.loc inner) => place inner
@@ -699,7 +699,7 @@ partial def place (e : Exp) : M Place := do
     throw s!"assignment target outside the ingested fragment: {(repr x).pretty}"
 
 /-- `sst::Dest`. -/
-def dest (e : SExpr) : M Dest := do
+private def dest (e : SExpr) : M Dest := do
   let (h, args) ← headed e "Dest"
   if h != "Dest" then throw s!"expected Dest, got {h}"
   let d ← exp (← field args "dest" "Dest")
@@ -709,7 +709,7 @@ def dest (e : SExpr) : M Dest := do
 mutual
 
 /-- An `sst::Stm`: `(@ "span" x)`. -/
-partial def stm (e : SExpr) : M Stm := do
+private partial def stm (e : SExpr) : M Stm := do
   let (sp, x) ← spanned e
   let (h, args) ← headed x "StmX"
   let mk (s : StmX) : Stm := .mk { span := sp } s
@@ -760,7 +760,7 @@ partial def stm (e : SExpr) : M Stm := do
     throw s!"statement outside the ingested fragment: {h}/{args.length}"
 
 /-- `StmX::Call`: an exec/proof call, which may have side effects. -/
-partial def stmCall (sp : String) (args : List SExpr) : M Stm := do
+private partial def stmCall (sp : String) (args : List SExpr) : M Stm := do
   -- `split` marks a placeholder to be expanded into per-conjunct
   -- assertions for error reporting (`--expand-errors`); it is not a real
   -- call. `body` is code spliced between the pre- and postcondition,
@@ -803,7 +803,7 @@ partial def stmCall (sp : String) (args : List SExpr) : M Stm := do
     so assuming it inside the query would make the query vacuous.
     `typ_inv_vars`, which does become an assumption in Verus's encoding,
     is kept. -/
-partial def stmAssertQuery (sp : String) (args : List SExpr) : M Stm := do
+private partial def stmAssertQuery (sp : String) (args : List SExpr) : M Stm := do
   let m ← match ← enumHead (← field args "mode" "AssertQuery") "AssertQueryMode" with
     | "NonLinear" => pure QueryMode.nonLinear
     | "BitVector" => pure QueryMode.bitVector
@@ -817,7 +817,7 @@ partial def stmAssertQuery (sp : String) (args : List SExpr) : M Stm := do
     and goals arrive as two expression lists rather than as a statement.
     Assuming the hypotheses and asserting the goals inside one isolated
     bitvector query is exactly what that means. -/
-partial def stmAssertBitVector (sp : String) (args : List SExpr) : M Stm := do
+private partial def stmAssertBitVector (sp : String) (args : List SExpr) : M Stm := do
   let reqs ← (← asList (← field args "requires" "AssertBitVector")
       "requires").mapM exp
   let enss ← (← asList (← field args "ensures" "AssertBitVector")
@@ -828,7 +828,7 @@ partial def stmAssertBitVector (sp : String) (args : List SExpr) : M Stm := do
     (.assertQuery .bitVector [] (.mk { span := sp } (.block body)))
 
 /-- `StmX::Loop`. -/
-partial def stmLoop (sp : String) (args : List SExpr) : M Stm := do
+private partial def stmLoop (sp : String) (args : List SExpr) : M Stm := do
   -- `au_branch_bool` is an extra guard the loop encoding threads through;
   -- the fragment has no place to put it, and it is not an annotation.
   if (field? args "au_branch_bool" |>.bind option?).isSome then
@@ -864,7 +864,7 @@ end
 /-- `sst::ParX`: `(@ "span" (Par :name … :typ … :mode …))`. Fields are
     looked up by keyword, so a `:purpose` from an older Verus is simply
     not read. -/
-def par (e : SExpr) : M Par := do
+private def par (e : SExpr) : M Par := do
   let (_, x) ← spanned e
   let (h, args) ← headed x "Par"
   if h != "Par" then throw s!"expected Par, got {h}"
@@ -874,11 +874,11 @@ def par (e : SExpr) : M Par := do
 
 /-- A parameter list. Verus's dummy parameter (see `dummyParamName`) is
     kept, because the call sites pass it too. -/
-def pars (e : SExpr) (what : String) : M (List Par) := do
+private def pars (e : SExpr) (what : String) : M (List Par) := do
   (← asList e what).mapM par
 
 /-- `sst::LocalDeclX`. -/
-def localDecl (e : SExpr) : M LocalDecl := do
+private def localDecl (e : SExpr) : M LocalDecl := do
   let (h, args) ← headed e "LocalDecl"
   if h != "LocalDecl" then throw s!"expected LocalDecl, got {h}"
   let (kh, kargs) ← headed (← field args "kind" "LocalDecl") "LocalDeclKind"
@@ -897,7 +897,7 @@ def localDecl (e : SExpr) : M LocalDecl := do
     lemma, a `decreases_by` body, a safe-API check) about the same body,
     and translating one as if it were the function's postcondition would
     misreport what was proved. -/
-def postCondition (e : SExpr) : M PostCondition := do
+private def postCondition (e : SExpr) : M PostCondition := do
   let (h, args) ← headed e "PostConditionSst"
   if h != "PostConditionSst" then
     throw s!"expected PostConditionSst, got {h}"
@@ -919,7 +919,7 @@ def postCondition (e : SExpr) : M PostCondition := do
     `local_decls_decreases_init` initializes the `Decreases` locals for
     the termination check; without it those locals stay unconstrained,
     which weakens only termination reasoning. -/
-def funcCheck (e : SExpr) : M FuncCheck := do
+private def funcCheck (e : SExpr) : M FuncCheck := do
   let (h, args) ← headed e "FuncCheckSst"
   if h != "FuncCheckSst" then throw s!"expected FuncCheckSst, got {h}"
   let reqs ← (← asList (← field args "reqs" "FuncCheckSst") "reqs").mapM exp
@@ -930,7 +930,7 @@ def funcCheck (e : SExpr) : M FuncCheck := do
   return { reqs, postCondition := pc, body, localDecls }
 
 /-- `sst::FuncDeclSst`: the caller-facing contract. -/
-def funcDecl (e : SExpr) : M FuncDecl := do
+private def funcDecl (e : SExpr) : M FuncDecl := do
   let (h, args) ← headed e "FuncDeclSst"
   if h != "FuncDeclSst" then throw s!"expected FuncDeclSst, got {h}"
   let reqs ← (← asList (← field args "reqs" "FuncDeclSst") "reqs").mapM exp
@@ -942,7 +942,7 @@ def funcDecl (e : SExpr) : M FuncDecl := do
 
 /-- `sst::FunctionSstX`, possibly span-wrapped. `none` when the node is
     not a function at all. -/
-def function (e : SExpr) : M (Option Function) := do
+private def function (e : SExpr) : M (Option Function) := do
   let (span, x) ← spanned e
   let (h, args) ← headed x "top-level node"
   if h != "FunctionSst" then return none
@@ -1011,7 +1011,7 @@ private def nodeName (n : SExpr) : String :=
     top-level nodes (`trait`, `trait_impl`, `assoc_type_impl`, `group`)
     are skipped -- they carry no verification content this front-end
     uses. -/
-def krate (input : String) : M Krate := do
+private def krate (input : String) : M Krate := do
   let nodes := (← parseSExprs input).map normalize
   let mut datatypes := []
   let mut functions := []
