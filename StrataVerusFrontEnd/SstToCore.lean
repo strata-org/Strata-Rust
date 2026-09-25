@@ -310,6 +310,12 @@ like any other uninterpreted functions. -/
 private def extEqName (deep : Bool) : String :=
   if deep then "verus_ext_eq_deep" else "verus_ext_eq"
 
+/-- The reserved name for an ambient `Shl`. Sign- and zero-extending
+    shifts are *different* integer functions, so they get different
+    symbols: sharing one would assert that they agree. -/
+private def shlName (signExtend : Bool) : String :=
+  if signExtend then "verus_bit_shl_signed" else "verus_bit_shl"
+
 /-- `ext_eq(l, r)` at the requested depth. -/
 private def extEq (deep : Bool) (l r : Core.Expression.Expr) : Core.Expression.Expr :=
   callFn (extEqName deep) [l, r]
@@ -540,7 +546,7 @@ mutual
     `ab` is the architecture word width (for `usize`/`isize` clips). -/
 private def expr (ab : Nat) (env : TEnv) (cur : VarPos) :
     Exp → Except Err Core.Expression.Expr
-  | e@(.mk _ _ x) =>
+  | e@(.mk _ ety x) =>
     match x with
     | .const (.bool b) => .ok (if b then .true () else .false ())
     | .const (.int i) => .ok (.intConst () i)
@@ -586,16 +592,32 @@ private def expr (ab : Nat) (env : TEnv) (cur : VarPos) :
       | .or => .ok (bin (.bool .Or) l' r')
       | .implies => .ok (bin (.bool .Implies) l' r')
       | .index => .ok (seqSelect l' r')
-      | .bitAnd | .bitOr | .bitXor | .shr | .shl => do
+      | .bitAnd | .bitOr | .bitXor | .shr => do
         -- Ambient bitwise: an uninterpreted per-operator function taking
         -- the operand width — Verus's own ambient treatment (bitwise
         -- facts come from `by(bit_vector)` queries, whose conclusions are
         -- assumed at the site in this same rendering).
         let (w, _) ← bvWidthC l.typ
         let opName := match op with
-          | .bitAnd => "bitand" | .bitOr => "bitor" | .bitXor => "bitxor"
-          | .shl => "shl" | _ => "shr"
+          | .bitAnd => "bitand" | .bitOr => "bitor" | _ => "bitxor"
         .ok (callFn s!"verus_bit_{opName}" [.intConst () w, l', r'])
+      | .shl width signExtend => do
+        -- `Shl` carries its own width and extension, so neither is
+        -- re-derived from the operand type: the width says where the
+        -- shift truncates, and `signExtend` says which of the two
+        -- functions above this is.
+        let w := width.bits ab
+        -- Verus does not derive one from the other either -- it checks
+        -- them against the expression's type and calls a mismatch an
+        -- internal error (`sst_to_air::check_bitwidth_typ_matches`). Same
+        -- here: disagreement means this reader built the node wrongly, so
+        -- it is a bug rather than a fragment limit.
+        let (tw, tSigned) ← bvWidthC ety
+        unless tw == w && tSigned == signExtend do
+          .error (.internal s!"Shl shifts within {w} bits with \
+            sign-extend {signExtend}, but its result type {repr ety.core} \
+            is {tw} bits with signedness {tSigned}")
+        .ok (callFn (shlName signExtend) [.intConst () w, l', r'])
     | .binaryOpr (.extEq deep _) l r => do
       -- The compared type is carried by the operands, so the reserved
       -- function stays polymorphic and needs no instantiation here.
@@ -1082,7 +1104,7 @@ private def usesBitsExp : Exp → Bool
     match x with
     | .binary op l r =>
       (match op with
-       | .bitAnd | .bitOr | .bitXor | .shl | .shr => true
+       | .bitAnd | .bitOr | .bitXor | .shl _ _ | .shr => true
        | _ => false) || usesBitsExp l || usesBitsExp r
     | .unary (.bitNot _) _ => true
     | .binaryOpr _ l r => usesBitsExp l || usesBitsExp r
@@ -1513,8 +1535,14 @@ private def freeVarsQ (acc : List (String × Typ)) (e : Exp) : List (String × T
 
 /-- The `Bv<w>.<Op>` factory op for a binary operator at the operand
     type. -/
-private def bvBinOpName (op : BinOp) (operandTy : Typ) : Except Err String := do
-  let (w, signed) ← bvWidthC operandTy
+private def bvBinOpName (ab : Nat) (op : BinOp) (operandTy : Typ) :
+    Except Err String := do
+  let (opndW, signed) ← bvWidthC operandTy
+  -- `Shl` truncates within the width *it* carries, so that is the width of
+  -- the Core operator; every other operator works at its operands' width.
+  let w := match op with
+    | .shl width _ => width.bits ab
+    | _ => opndW
   let suffix ← match op, signed with
     | .add, _ => pure "Add"
     | .sub, _ => pure "Sub"
@@ -1522,7 +1550,7 @@ private def bvBinOpName (op : BinOp) (operandTy : Typ) : Except Err String := do
     | .bitAnd, _ => pure "And"
     | .bitOr, _ => pure "Or"
     | .bitXor, _ => pure "Xor"
-    | .shl, _ => pure "Shl"
+    | .shl _ _, _ => pure "Shl"
     | .shr, false => pure "UShr"
     | .shr, true =>
       .error (.unsupported "by(bit_vector) arithmetic shift-right")
@@ -1539,7 +1567,7 @@ private def bvBinOpName (op : BinOp) (operandTy : Typ) : Except Err String := do
     at their annotated width, and operators the width- and
     signedness-explicit `Bv<w>.*` factory ops. A same-width clip is the
     identity, since those ops are already modular at the width. -/
-private def exprBv : Exp → Except Err Core.Expression.Expr
+private def exprBv (ab : Nat) : Exp → Except Err Core.Expression.Expr
   | e@(.mk _ ty x) =>
     match x with
     | .const (.bool b) => .ok (if b then .true () else .false ())
@@ -1547,8 +1575,8 @@ private def exprBv : Exp → Except Err Core.Expression.Expr
       let (w, _) ← bvWidthC ty
       return bvLit i w
     | .var v | .varLoc v | .varAtPre v => .ok (.fvar () (vid v) none)
-    | .loc l => exprBv l
-    | .unary .not a => do return un (.bool .Not) (← exprBv a)
+    | .loc l => exprBv ab l
+    | .unary .not a => do return un (.bool .Not) (← exprBv ab a)
     | .unary (.clip range _) a => do
       let (wa, _) ← bvWidthC a.typ
       let wc ← match range with
@@ -1556,18 +1584,18 @@ private def exprBv : Exp → Except Err Core.Expression.Expr
         | r => .error (.unsupported s!"by(bit_vector) clip to {repr r}")
       if wa != wc then
         .error (.unsupported "by(bit_vector) width-changing cast")
-      exprBv a
-    | .binary .eq l r => do return .eq () (← exprBv l) (← exprBv r)
+      exprBv ab a
+    | .binary .eq l r => do return .eq () (← exprBv ab l) (← exprBv ab r)
     | .binary .ne l r => do
-      return un (.bool .Not) (.eq () (← exprBv l) (← exprBv r))
-    | .binary .and l r => do return .ite () (← exprBv l) (← exprBv r) (.false ())
-    | .binary .or l r => do return .ite () (← exprBv l) (.true ()) (← exprBv r)
+      return un (.bool .Not) (.eq () (← exprBv ab l) (← exprBv ab r))
+    | .binary .and l r => do return .ite () (← exprBv ab l) (← exprBv ab r) (.false ())
+    | .binary .or l r => do return .ite () (← exprBv ab l) (.true ()) (← exprBv ab r)
     | .binary .implies l r => do
-      return .ite () (← exprBv l) (← exprBv r) (.true ())
+      return .ite () (← exprBv ab l) (← exprBv ab r) (.true ())
     | .binary op l r => do
-      return callFn (← bvBinOpName op l.typ) [← exprBv l, ← exprBv r]
+      return callFn (← bvBinOpName ab op l.typ) [← exprBv ab l, ← exprBv ab r]
     | .ite a b c => do
-      return .ite () (← exprBv a) (← exprBv b) (← exprBv c)
+      return .ite () (← exprBv ab a) (← exprBv ab b) (← exprBv ab c)
     | _ =>
       .error (.unsupported s!"by(bit_vector) expression \
         {(repr e).pretty}")
@@ -1592,7 +1620,7 @@ private def queryProcOf (ab : Nat) (bv : Bool) (reqs enss : List Exp) :
         | _ => do let (w, _) ← bvWidthC t; pure (LMonoTy.bitvec w)
       else typ t
     return (vid v, ty)
-  let render := if bv then exprBv else expr ab (fun _ => none) vid
+  let render := if bv then exprBv ab else expr ab (fun _ => none) vid
   let pres ← reqs.mapM render
   let posts ← enss.mapM render
   -- Range hypotheses for an ambient (nonlinear) query: a fixed-width
@@ -1654,7 +1682,7 @@ def krate (k : Krate) (ab : Nat := 64)
       (f.check.map (fun c => usesBitsStm c.body)).getD false
   let bitOpDecls : List Core.Decl :=
     if !anyBits then [] else
-    ["bitand", "bitor", "bitxor", "shl", "shr"].map fun n =>
+    ["bitand", "bitor", "bitxor", "shl", "shl_signed", "shr"].map fun n =>
       Core.Decl.func { name := cid s!"verus_bit_{n}", typeArgs := [],
                        isConstr := false,
                        inputs := [(cid "w", .int), (cid "x", .int),

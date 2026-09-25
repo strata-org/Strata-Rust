@@ -197,6 +197,20 @@ inductive UnOpr where
   | hasResolved (t : Typ)
   deriving Repr, Inhabited, BEq
 
+/-- `vir::ast::IntegerTypeBitwidth`: the width a shift operates within.
+    `archWordSize` is `usize`/`isize`, whose width an SST log does not
+    record -- it comes from `--arch`, so resolving this is the translation's
+    job (`BitWidth.bits`). -/
+inductive BitWidth where
+  | width (bits : Nat)
+  | archWordSize
+  deriving Repr, Inhabited, BEq
+
+/-- The width in bits, given the architecture word width. -/
+def BitWidth.bits (archWordBits : Nat) : BitWidth → Nat
+  | .width w => w
+  | .archWordSize => archWordBits
+
 /-- `sst::BinaryOp` (fragment), with `ast::ArithOp`/`ast::BitwiseOp`/
     `ast::InequalityOp` flattened in. All arithmetic is the mathematical
     (unclipped) operation; SST wraps it in a `Clip` where Rust truncates
@@ -206,7 +220,15 @@ inductive BinOp where
   | eq | ne
   | le | lt | ge | gt
   | add | sub | mul | euclideanDiv | euclideanMod
-  | bitAnd | bitOr | bitXor | shl | shr
+  | bitAnd | bitOr | bitXor
+  /-- `Shl(width, signExtend)`: shift left *within* `width` bits, dropping
+      everything above it, then read the result back as an unbounded
+      integer by sign-extending (`signExtend`) or zero-extending. Both
+      arguments are part of the operator's meaning, not decoration: the
+      width says where the truncation happens, and `signExtend` picks which
+      of two different integer functions this is. -/
+  | shl (width : BitWidth) (signExtend : Bool)
+  | shr
   | index
   deriving Repr, Inhabited, BEq
 

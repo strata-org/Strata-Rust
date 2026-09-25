@@ -26,6 +26,10 @@ which is where a reader or translation regression shows up first:
   prophecy itself, so there is no exit-value output;
 - `caller` must declare its borrow as one `MutRef int` local and pass it
   as one argument, which is what `&mut` argument passing lowers to;
+- `shl_unsigned`/`shl_signed` must lower to `verus_bit_shl` and
+  `verus_bit_shl_signed` respectively, with the width taken from the `Shl`
+  node's own argument: the two sign-extension settings are different
+  integer functions, so one shared symbol would assert they agree;
 - `count_to` must carry a `loop_range_0` invariant alongside the source
   `loop_inv_0`, restating the range that Core's loop elimination havocs;
 - `sq_nonneg`'s `by(nonlinear_arith)` must become a separate
@@ -113,6 +117,12 @@ type vstd.seq.Seq
 type sst_fixtures.Pair
 type sst_fixtures.Nested
 type tuple_0
+func verus_bit_bitand (uninterpreted)
+func verus_bit_bitor (uninterpreted)
+func verus_bit_bitxor (uninterpreted)
+func verus_bit_shl (uninterpreted)
+func verus_bit_shl_signed (uninterpreted)
+func verus_bit_shr (uninterpreted)
 func verus_ext_eq (uninterpreted)
 func verus_ext_eq_deep (uninterpreted)
 func vstd.slice.len_returns_clause_autospec (uninterpreted)
@@ -123,6 +133,8 @@ proc sst_fixtures.incr (x_x) -> () pre=2 post=1
 proc sst_fixtures.caller (no_pparam) -> (r_x) pre=0 post=2
 proc sst_fixtures.early (a_x) -> (r_x) pre=2 post=2
 proc sst_fixtures.dead_after_return (a_x) -> () pre=1 post=0
+proc sst_fixtures.shl_unsigned (x_x, y_x) -> (v_preturn_x) pre=3 post=1
+proc sst_fixtures.shl_signed (x_x, y_x) -> (v_preturn_x) pre=3 post=1
 proc sst_fixtures.swap_pair (p_x) -> (q_x) pre=1 post=2
 proc sst_fixtures.set_field (p_x) -> (q_x) pre=1 post=2
 proc sst_fixtures.set_nested_field (x_x) -> (y_x) pre=1 post=3
@@ -135,7 +147,7 @@ proc sst_fixtures.slice_write (s_x, i_x) -> () pre=2 post=0
 proc sst_fixtures.ext_eq (p_x, q_x, x_x, y_x) -> () pre=7 post=1
 proc sst_fixtures.sq_nonneg (x_x) -> () pre=0 post=1
 proc sst_fixtures.quant_demo (n_x) -> () pre=2 post=1
-proc verus_nl_query_9169647075405052300 (x_x) -> () pre=1 post=1
+proc verus_nl_query_9318019292033398578 (x_x) -> () pre=1 post=1
 [Strata.Core] Type checking succeeded.
 
 typechecks: true

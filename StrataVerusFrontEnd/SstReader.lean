@@ -171,6 +171,14 @@ private def intRange (e : SExpr) : M IntRange := do
   | _, _ => throw s!"unknown IntRange {h}"
 
 
+/-- `IntegerTypeBitwidth`, the width argument of a shift. -/
+private def bitWidth (e : SExpr) : M BitWidth := do
+  let (h, args) ← headed e "IntegerTypeBitwidth"
+  match h, args with
+  | "Width", [n] => return .width (← asNat n "IntegerTypeBitwidth Width")
+  | "ArchWordSize", [] => return .archWordSize
+  | _, _ => throw s!"unknown IntegerTypeBitwidth {h}"
+
 private def constant (h : String) (args : List SExpr) : M Constant := do
   match h, args with
   | "Bool", [.atom "true"] => return .bool true
@@ -531,11 +539,13 @@ private def binOp (e : SExpr) : M BinOp := do
     | "BitOr", [] => return .bitOr
     | "BitXor", [] => return .bitXor
     | "Shr", [] => return .shr
-    -- `Shl(width, sign_extend)`: both arguments restate what the
-    -- operand's type already says, and the translation reads the width
-    -- and signedness from that type (`VirToCore.bvWidthC`). The clip
-    -- back into range is a separate `Clip` node.
-    | "Shl", [_, _] => return .shl
+    -- `Shl(width, sign_extend)`. Verus's own encoding checks these against
+    -- the expression's type rather than deriving them from it
+    -- (`sst_to_air::check_bitwidth_typ_matches`), so they are the
+    -- authority here too. The clip back into range is a separate `Clip`
+    -- node.
+    | "Shl", [w, sgn] =>
+      return .shl (← bitWidth w) ((← asAtom sgn "Shl sign_extend") == "true")
     | _, _ => throw s!"bitwise operator outside the ingested fragment: {bh}"
   -- `Index(ArrayKind)`: accepted so that an *l-value* `p[i]` reaches
   -- `place` as an indexing step instead of failing as an unknown
