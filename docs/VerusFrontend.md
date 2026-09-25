@@ -94,8 +94,9 @@ The output goes to the log directory (`--log-dir <dir>`, default
 `<module>-sst.vir`; the crate root's module is `root`, so a
 single-module crate yields `root-sst.vir`.
 
-From there, pass every module's file to `StrataVerusIngest` (they are merged) so that
-cross-module callees arrive declared rather than stubbed.
+From there, pass every module's file to `StrataVerusIngest` (they are merged)
+so that cross-module callees arrive declared rather than stubbed: the first
+log positionally, the rest as `--module <file>`.
 
 Note: Do **not** pass `--log vir-option=...`: the reader parses the default
 (verbose) rendering, which carries source spans (`(@ "…" x)`) and a type
@@ -114,7 +115,7 @@ Two caveats:
 
 ## Ingesting into Strata
 
-The front-end is four files in `StrataVerusFrontEnd/`:
+The front-end is five files in `StrataVerusFrontEnd/`:
 
 - `SExpr.lean` — the S-expression parser;
 - `SstAst.lean` — the ingested fragment of `sst.rs`, together with the
@@ -124,21 +125,58 @@ The front-end is four files in `StrataVerusFrontEnd/`:
   (Krate × List (String × String))` parses a `<module>-sst.vir` file,
   collecting per-node skips rather than aborting on the first one;
 - `SstToCore.lean` — `Sst.ToCore.krate : Krate → Nat → … → Except String
-  (Core.Program × List String)` translates it to Core.
+  (Core.Program × List String)` translates it to Core;
+- `Cli.lean` — `verusIngestCommand`, the `Strata.Cli.Framework` `Command`
+  that drives the path. `StrataVerusIngest.lean` is a three-line executable
+  that hands it to `runCommand`, so a unified `strata` binary can dispatch
+  the same command.
 
 The command:
 
 ```
 lake exe StrataVerusIngest [--parse-only] [--print-sst] [--only PREFIX] \
-  [--arch 32|64|both] path/to/root-sst.vir ...
+  [--arch 32|64|both] [--solver NAME] path/to/root-sst.vir \
+  [--module path/to/other-sst.vir ...]
 ```
 
 It ingests the files (merging them), prints the module's datatypes and
 function interfaces, and (without `--parse-only`) verifies every function
 through the pipeline, reporting each proof obligation. `--emit-core PATH`
-writes the translated Core surface text instead of verifying. Exit code 0
-means all obligations proved, 2 means some were not, 1 means ingestion or
-translation failed.
+writes the translated Core surface text instead of verifying.
+
+Note the shape: the first log is a positional argument and every *further*
+log goes through a repeatable `--module`. The framework's `Command` takes a
+fixed number of positionals, so a variadic tail is not expressible.
+
+### Exit codes
+
+These are the shared codes from `Strata.Cli.Framework`, so a caller can
+tell "your code is wrong" from "this tool cannot do it yet":
+
+| Code | Meaning | Here |
+|---|---|---|
+| 0 | success | every obligation proved, or `--parse-only` / `--emit-core` finished |
+| 1 | user error | bad flag value, unreadable file, or a file that declares no SST |
+| 2 | failures found | verification ran and some obligation was not proved |
+| 3 | internal error | a broken invariant in the translation, an SMT encoding failure, or a solver crash |
+| 4 | known limitation | a construct outside the ingested fragment |
+
+The 3-versus-4 line is the one that matters. A node the reader has no case
+for, or a construct the translation refuses, means *the fragment does not
+reach that far* — the input is fine (4). A violated internal invariant, such
+as a write to a field its variant does not declare, means *the bug is here*
+(3). An SMT encoding failure or a solver crash is also 3: it says nothing
+about the code under analysis, so it must not be reported as a failure
+found. A solver *timeout* is counted as unproved (2) instead, because
+treating it as a pass would let a slow obligation vanish from the verdict.
+
+Today `SstToCore` reports both categories through one `String`, and
+`Cli.translationErrorExit` recovers the category by looking for the word
+"fragment" in the message; anything unrecognized is treated as an internal
+error, so a new message surfaces as a bug rather than being filed away as
+an accepted limitation. **A new refusal must therefore either say
+"fragment" or genuinely be a bug.** The real fix is a categorized error
+type in `SstToCore`.
 
 For debugging the front-end itself there is one dump per stage:
 `--print-sst` prints the ingested `Sst.Krate` (after `--only` pruning)

@@ -7,6 +7,7 @@
 -- Root module of the `StrataVerusFrontEnd` library.
 -- Imports are sorted alphabetically.
 module
+import StrataVerusFrontEnd.Cli
 import StrataVerusFrontEnd.SExpr
 import StrataVerusFrontEnd.SstAst
 import StrataVerusFrontEnd.SstReader

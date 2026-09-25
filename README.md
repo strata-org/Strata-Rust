@@ -25,6 +25,11 @@ lake build
 lake exe StrataVerusIngest .verus-log/root-sst.vir
 ```
 
+Verus emits one log per module; pass the first positionally and any others as
+`--module <file>`. Exit codes follow Strata's shared scheme — 0 proved,
+1 bad input, 2 obligations unproved, 3 a bug here, 4 outside the supported
+fragment — and `docs/VerusFrontend.md` explains where each line falls.
+
 ## More docs
 
 `docs/VerusFrontend.md` is the reference: the architecture, why the cut lands
@@ -40,6 +45,7 @@ translation.
 | `StrataVerusFrontEnd/SstAst.lean`    | The ingested fragment of `sst.rs`, plus the `vir::ast` leaf vocabulary every VIR stage shares |
 | `StrataVerusFrontEnd/SstReader.lean` | Log → `Sst.Krate`                                                                             |
 | `StrataVerusFrontEnd/SstToCore.lean` | `Sst.Krate` → `Core.Program`                                                                  |
-| `StrataVerusIngest.lean`             | The CLI: SST → Core → SMT                                                                     |
+| `StrataVerusFrontEnd/Cli.lean`       | The `verusIngest` command: SST → Core → SMT                                                   |
+| `StrataVerusIngest.lean`             | Standalone executable wrapping that command                                                   |
 | `StrataVerusFrontEndTest/`           | Elaboration-time tests, and the checked-in fixture                                            |
 | `StrataVerusFrontEndTestExtra/`      | Tests needing SMT solvers                                                                     |

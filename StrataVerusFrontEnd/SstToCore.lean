@@ -361,7 +361,8 @@ def datatypeDef (d : Datatype) : Except String Core.TypeDecl := do
                   typeArgs := d.typParams.map sanitize,
                   constrs, constrs_ne := h }])
   else
-    .error s!"datatype {d.name} has no constructors"
+    .error s!"datatype {d.name} has no constructors, which is outside the \
+      translated fragment"
 
 /-- Does any of these types mention a `&mut`? Gates the declaration. -/
 partial def usesMutRef : Typ → Bool
@@ -758,10 +759,12 @@ partial def placeWrite (c : Ctx) :
     placeWrite c base (mutRefMk val (mutRefFut baseE))
   | .field dt variant fld base, val => do
     let some d := c.dts dt
-      | .error s!"write to field {fld}: no declaration for datatype {dt}"
+      | .error s!"write to field {fld}: no declaration for datatype {dt}, \
+          so it is outside the translated fragment"
     let some vdef := d.variants.find? (·.name == variant)
       | .error s!"write to field {fld}: datatype {dt} has no variant \
-          {variant} (an abstract datatype has no fields to rebuild)"
+          {variant}; an abstract datatype has no fields to rebuild, so it is \
+          outside the translated fragment"
     unless vdef.fields.any (·.1 == fld) do
       .error s!"variant {variant} of {dt} has no field {fld}"
     let baseE ← placeRead c base
