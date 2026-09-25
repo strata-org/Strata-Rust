@@ -192,6 +192,8 @@ private def constant (h : String) (args : List SExpr) : M Constant := do
 
 SST's type language is `vir::ast`'s. -/
 
+mutual
+
 private partial def typ (e : SExpr) : M Typ := do
   match e with
   | .list (.atom "Bool" :: []) => return .bool
@@ -199,12 +201,15 @@ private partial def typ (e : SExpr) : M Typ := do
   | .list (.atom "TypParam" :: [n]) =>
     return .typParam (← asString n "TypParam")
   | .list (.atom "Decorate" :: dec :: rest) =>
-    -- `(Decorate (Ref) [arg] inner)`; a decoration's own arguments are
-    -- type-level (allocator parameters and the like), so no obligation can
-    -- hide there and skipping them is sound.
-    let (d, _) ← headed dec "TypDecoration"
+    -- `(Decorate (TypDecoration Ref) None inner)`, with a
+    -- `(TypDecorationArg :allocator_typ …)` in place of `None` for the
+    -- container decorations. The inner type is last.
     match rest.reverse with
-    | inner :: _ => return .decorate d (← typ inner)
+    | inner :: argRest =>
+      -- `argRest` holds what came between the decoration and the inner
+      -- type, reversed: the allocator argument, when there is one.
+      let d ← decoration dec (argRest.reverse.head?.bind option?)
+      return .decorate d (← typ inner)
     | [] => throw "Decorate without inner type"
   | .list (.atom "Boxed" :: [inner]) => return .boxed (← typ inner)
   | .list (.atom "MutRef" :: [inner]) => return .mutRef (← typ inner)
@@ -228,6 +233,42 @@ private partial def typ (e : SExpr) : M Typ := do
     return .datatype (← dtName dt)
       (← (← asList args "Datatype type arguments").mapM typ)
   | _ => throw s!"type outside the ingested fragment: {Std.format e}"
+
+/-- `TypDecoration` together with the optional `TypDecorationArg` beside
+    it. Every decoration VIR can emit is named here, so an unrecognized one
+    is reported rather than carried along as an opaque string: whether a
+    decoration may be erased is a question about that specific decoration,
+    and a name nobody has checked must not be assumed erasable.
+
+    The allocator argument is accepted only on the three container
+    decorations, which are the only ones Verus attaches it to. Elsewhere it
+    is refused rather than ignored -- silently dropping an argument the log
+    carries is how a reader starts lying about what it read. -/
+private partial def decoration (e : SExpr) (arg : Option SExpr) :
+    M Decoration := do
+  let d ← enumHead e "TypDecoration"
+  let alloc : Option SExpr → M (Option Typ) := fun
+    | none => pure none
+    | some a => do
+      -- `(TypDecorationArg :allocator_typ <typ>)`
+      let (_, aargs) ← headed a "TypDecorationArg"
+      pure (some (← typ (← field aargs "allocator_typ" "TypDecorationArg")))
+  let noArg : M Unit := do
+    if arg.isSome then
+      throw s!"type decoration {d} with an allocator argument is outside \
+        the ingested fragment"
+  match d with
+  | "Box" => return .box (← alloc arg)
+  | "Rc" => return .rc (← alloc arg)
+  | "Arc" => return .arc (← alloc arg)
+  | "Ref" => noArg; return .ref
+  | "Ghost" => noArg; return .ghost
+  | "Tracked" => noArg; return .tracked
+  | "Never" => noArg; return .never
+  | "ConstPtr" => noArg; return .constPtr
+  | _ => throw s!"type decoration outside the ingested fragment: {d}"
+
+end
 
 /-- A datatype: `(DatatypeX :name … :typ_params … :variants …)`, possibly
     span-wrapped. Fields are `(-> name (tuple typ mode visibility))`. -/

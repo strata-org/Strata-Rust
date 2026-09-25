@@ -75,18 +75,51 @@ inductive IntRange where
   | char
   deriving Repr, Inhabited, BEq, DecidableEq
 
+mutual
+
+/-- `vir::ast::TypDecoration`: the representation wrappers VIR keeps
+    around a type. All of them erase in this fragment, because in VIR a
+    decorated type *is* its core type at runtime -- with one exception
+    noted below. -/
+inductive Decoration where
+  /-- `&T` -/
+  | ref
+  /-- `Box<T, A>`. The allocator `A` rides along here because Verus keeps
+      it beside the decoration (`TypDecorationArg`) rather than in the
+      decorated type. It stays `Option` because Verus's own AST makes it
+      one and its code tolerates its absence (`ast_util::typ_to_diagnostic_str`
+      prints `Box<T>` for `None`), so requiring it would reject input Verus
+      considers well-formed. -/
+  | box (allocator : Option Typ)
+  /-- `Rc<T, A>`; see `box` for the allocator. -/
+  | rc (allocator : Option Typ)
+  /-- `Arc<T, A>`; see `box` for the allocator. -/
+  | arc (allocator : Option Typ)
+  /-- `Ghost<T>` -/
+  | ghost
+  /-- `Tracked<T>` -/
+  | tracked
+  /-- `!`, which Verus represents as `Never<()>`.
+      (Verus considers all types to be inhabited when used in _spec mode_,
+      including `!`. Thus, `!` is isomorophic to `()` in spec code.)
+  -/
+  | never
+  /-- Applied to `*mut T` to make it `*const T`. -/
+  | constPtr
+  deriving Repr, Inhabited, BEq
+
 /-- `vir::ast::TypX` (fragment). -/
 inductive Typ where
   | bool
   | int (range : IntRange)
   /-- A type parameter by name. -/
   | typParam (name : String)
-  /-- `TypX::Decorate`: a decoration (reference, box, ghost/tracked wrapper)
-      around an underlying type. The decoration name is kept verbatim; the
-      fragment's semantics identify the type with its undecorated core.
-      TODO: decoration should not be a String
-      -/
-  | decorate (decoration : String) (inner : Typ)
+  /-- `TypX::Decorate`: a decoration around an underlying type. The
+      fragment's semantics identify a decorated type with its undecorated
+      core, so nothing downstream reads the decoration; it is kept because
+      dropping a node the log carries is how a reader stops being able to
+      report what it saw. -/
+  | decorate (decoration : Decoration) (inner : Typ)
   /-- `TypX::Boxed` (poly boxing). (currently unused; we ingest the SST pre-poly) -/
   | boxed (inner : Typ)
   /-- A datatype reference by path, with type arguments. Tuples arrive
@@ -102,6 +135,8 @@ inductive Typ where
       (current value, final value when the borrow ends). -/
   | mutRef (inner : Typ)
   deriving Repr, Inhabited, BEq
+
+end
 
 /-- Strip decorations and boxing down to the core type. -/
 def Typ.core : Typ → Typ
