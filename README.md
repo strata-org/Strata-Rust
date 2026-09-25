@@ -27,9 +27,12 @@ lake exe StrataVerusIngest .verus-log/root-sst.vir
 
 Verus emits one log per module, and the tool ingests exactly one of them; a
 callee from another module gets a contract-free stub. Exit codes follow
-Strata's shared scheme — 0 proved, 1 bad input, 2 obligations unproved, 3 a
-bug here, 4 outside the supported fragment — and `docs/VerusFrontend.md`
-explains where each line falls.
+Strata's shared scheme:
+* 0: proved,
+* 1: bad input
+* 2: obligations unproved
+* 3: a bug in the translator
+* 4: outside the supported fragment (see `docs/VerusFrontend.md`).
 
 ## More docs
 
@@ -50,3 +53,9 @@ translation.
 | `StrataVerusIngest.lean`             | Standalone executable wrapping that command                                                   |
 | `StrataVerusFrontEndTest/`           | Elaboration-time tests, and the checked-in fixture                                            |
 | `StrataVerusFrontEndTestExtra/`      | Tests needing SMT solvers                                                                     |
+
+## Verus dependency
+
+In the long run, we should depend on the Verus brazil package
+(ideally once this project has matured and doesn't need so many fixes into Verus mainline).
+In the meantime, this package uses checked-in fixtures.
