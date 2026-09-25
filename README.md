@@ -1,9 +1,8 @@
 # StrataVerusFrontEnd
 
-Verifies Rust/[Verus](https://github.com/verus-lang/verus) code by ingesting
-Verus's **SST** intermediate representation and translating it to
-[Strata](../Strata) Core, from where Core's pipeline generates verification
-conditions and discharges them via SMT.
+Lowers Rust/[Verus](https://github.com/verus-lang/verus) into Strata Core
+from which Core's pipeline generates verification conditions and discharges them via SMT
+(or possibly perform other analyses).
 
 ## Quick demo
 
