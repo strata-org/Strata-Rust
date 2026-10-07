@@ -5,8 +5,8 @@
 -/
 module
 
-public import StrataVerusFrontEnd.SstReader
-public import StrataVerusFrontEnd.SstToCore
+public import StrataRustFrontEnd.SstReader
+public import StrataRustFrontEnd.SstToCore
 public import Strata.Cli.Framework
 public import Strata.Languages.Core
 

@@ -3,8 +3,8 @@
 
   SPDX-License-Identifier: Apache-2.0 OR MIT
 -/
-import StrataVerusFrontEnd.SstReader
-import StrataVerusFrontEnd.SstToCore
+import StrataRustFrontEnd.SstReader
+import StrataRustFrontEnd.SstToCore
 import Strata.Languages.Core
 
 /-! ## End-to-end: every obligation of the SST fixture crate is proved
@@ -30,7 +30,7 @@ open Strata.Verus.Sst
 
 private def check : IO Unit := do
   let path : System.FilePath :=
-    "StrataVerusFrontEndTest" / "fixtures" / "sst-fixtures-sst.vir"
+    "StrataRustFrontEndTest" / "fixtures" / "sst-fixtures-sst.vir"
   let contents ← IO.FS.readFile path
   let (k, skipped) ← IO.ofExcept (Reader.krateLenient contents)
   for (name, err) in skipped do

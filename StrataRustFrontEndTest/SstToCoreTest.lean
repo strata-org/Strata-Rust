@@ -3,8 +3,8 @@
 
   SPDX-License-Identifier: Apache-2.0 OR MIT
 -/
-import StrataVerusFrontEnd.SstReader
-import StrataVerusFrontEnd.SstToCore
+import StrataRustFrontEnd.SstReader
+import StrataRustFrontEnd.SstToCore
 import Strata.Languages.Core
 
 /-! # VIR-SST → Strata Core, from a real emission

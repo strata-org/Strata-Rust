@@ -5,7 +5,7 @@
 -/
 module
 
-public import StrataVerusFrontEnd.SstAst
+public import StrataRustFrontEnd.SstAst
 public import Strata.Languages.Core.Program
 
 /-! # VIR-SST → Strata Core translation -/

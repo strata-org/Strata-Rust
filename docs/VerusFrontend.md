@@ -118,7 +118,7 @@ Two caveats:
 
 ## Ingesting into Strata
 
-The front-end is five files in `StrataVerusFrontEnd/`:
+The front-end is five files in `StrataRustFrontEnd/`:
 
 - `SExpr.lean` — the S-expression parser;
 - `SstAst.lean` — the ingested fragment of `sst.rs`, together with the
@@ -146,9 +146,9 @@ interfaces, and (without `--parse-only`) verifies every function through the
 pipeline, reporting each proof obligation. `--emit-core PATH` writes the
 translated Core surface text instead of verifying.
 
-`StrataVerusFrontEndTest/SstToCoreTest.lean` pins the translated Core
+`StrataRustFrontEndTest/SstToCoreTest.lean` pins the translated Core
 interface of a checked-in real emission, and
-`StrataVerusFrontEndTestExtra/SstFixtureVerifyTest.lean` discharges its
+`StrataRustFrontEndTestExtra/SstFixtureVerifyTest.lean` discharges its
 obligations end to end. See *Keeping the fixtures in sync*.
 
 ### Exit codes
@@ -222,11 +222,11 @@ from the former.
 
 Two tests read it:
 
-- `StrataVerusFrontEndTest/SstToCoreTest.lean` pins the *translated Core
+- `StrataRustFrontEndTest/SstToCoreTest.lean` pins the *translated Core
   interface* (inputs, outputs, contract counts, loop invariant labels), the
   lowering of a nested l-value write, and that the program type-checks. It
   needs no solver, so it runs in `lake build`.
-- `StrataVerusFrontEndTestExtra/SstFixtureVerifyTest.lean` discharges
+- `StrataRustFrontEndTestExtra/SstFixtureVerifyTest.lean` discharges
   every obligation and pins the count, which is what catches an obligation
   set that quietly got smaller or easier.
 

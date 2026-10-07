@@ -5,8 +5,8 @@
 -/
 module
 
-public import StrataVerusFrontEnd.SExpr
-public import StrataVerusFrontEnd.SstAst
+public import StrataRustFrontEnd.SExpr
+public import StrataRustFrontEnd.SstAst
 
 import Strata.Util.Tactics
 

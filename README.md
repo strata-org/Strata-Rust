@@ -1,4 +1,4 @@
-# StrataVerusFrontEnd
+# StrataRustFrontEnd
 
 Lowers Rust/[Verus](https://github.com/verus-lang/verus) into Strata Core
 from which Core's pipeline generates verification conditions and discharges them via SMT
@@ -45,14 +45,14 @@ translation.
 
 | Path | What |
 |---|---|
-| `StrataVerusFrontEnd/SExpr.lean`     | S-expression parser for Verus's `sise` logs                                                   |
-| `StrataVerusFrontEnd/SstAst.lean`    | The ingested fragment of `sst.rs`, plus the `vir::ast` leaf vocabulary every VIR stage shares |
-| `StrataVerusFrontEnd/SstReader.lean` | Log → `Sst.Krate`                                                                             |
-| `StrataVerusFrontEnd/SstToCore.lean` | `Sst.Krate` → `Core.Program`                                                                  |
-| `StrataVerusFrontEnd/Cli.lean`       | The `verusIngest` command: SST → Core → SMT                                                   |
+| `StrataRustFrontEnd/SExpr.lean`     | S-expression parser for Verus's `sise` logs                                                   |
+| `StrataRustFrontEnd/SstAst.lean`    | The ingested fragment of `sst.rs`, plus the `vir::ast` leaf vocabulary every VIR stage shares |
+| `StrataRustFrontEnd/SstReader.lean` | Log → `Sst.Krate`                                                                             |
+| `StrataRustFrontEnd/SstToCore.lean` | `Sst.Krate` → `Core.Program`                                                                  |
+| `StrataRustFrontEnd/Cli.lean`       | The `verusIngest` command: SST → Core → SMT                                                   |
 | `StrataVerusIngest.lean`             | Standalone executable wrapping that command                                                   |
-| `StrataVerusFrontEndTest/`           | Elaboration-time tests, and the checked-in fixture                                            |
-| `StrataVerusFrontEndTestExtra/`      | Tests needing SMT solvers                                                                     |
+| `StrataRustFrontEndTest/`           | Elaboration-time tests, and the checked-in fixture                                            |
+| `StrataRustFrontEndTestExtra/`      | Tests needing SMT solvers                                                                     |
 
 ## Verus dependency
 
