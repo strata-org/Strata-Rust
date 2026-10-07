@@ -25,6 +25,14 @@ lake build
 lake exe StrataVerusIngest .verus-log/root-sst.vir
 ```
 
+or in Brazil:
+
+```bash
+verus --log vir-sst --no-verify --build-sst test.rs
+brazil-build
+brazil-runtime-exec StrataVerusIngest .verus-log/root-sst.vir
+```
+
 Verus emits one log per module, and the tool ingests exactly one of them; a
 callee from another module gets a contract-free stub. Exit codes follow
 Strata's shared scheme:
