@@ -294,8 +294,6 @@ inductive ExpX where
   | varLoc (name : String)
   /-- `VarAt(x, Pre)` — `x`'s value in the pre-state (`old(x)`). -/
   | varAtPre (name : String)
-  /-- `StaticVar` — a `static`/`const` item. -/
-  | staticVar (path : String)
   /-- `Loc` — an l-value derived from an expression. The fragment's
       l-values are `VarLoc x` and `MutRefCurrent (VarLoc x)`. -/
   | loc (e : Exp)

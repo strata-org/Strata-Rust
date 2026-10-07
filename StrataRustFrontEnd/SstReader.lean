@@ -298,16 +298,15 @@ private def datatype (e : SExpr) : M (Option Datatype) := do
         return (fname, ← typ ty)
       | _ => throw s!"malformed variant field {Std.format fJ}"
     return { name := vname, fields : DatatypeVariant }
-  let _ := span
-  return some { name, typParams, variants }
+  return some { span := { span }, name, typParams, variants }
 
 
 /-- Best-effort datatype stub: name and type parameters only (used when
     the full parse fails — the stub becomes an abstract Core type). -/
 private def datatypeStub (e : SExpr) : Except String (Option Datatype) := do
-  let x := match e with
-    | .list [.atom "@", _, x] => x
-    | x => x
+  let (span, x) := match e with
+    | .list [.atom "@", sp, x] => (sp.asString?.getD "", x)
+    | x => ("", x)
   let (h, args) ← headed x "node"
   if h != "DatatypeX" then return none
   let name ← dtName (← field args "name" "DatatypeX")
@@ -317,7 +316,7 @@ private def datatypeStub (e : SExpr) : Except String (Option Datatype) := do
       | .list [.atom "tuple", n, _] => asString n "type parameter"
       | n => asString n "type parameter"
     | _ => pure []
-  return some { name, typParams, variants := [] }
+  return some { span := { span }, name, typParams, variants := [] }
 
 /-! ### Dialect normalization -/
 
@@ -639,7 +638,6 @@ private partial def expBody (sp : String) (t : Typ) (e : SExpr) : M Exp := do
     match ← enumHead at_ "VarAt" with
     | "Pre" => return mk (.varAtPre (← varIdent v))
     | a => throw s!"unknown program point {a} in VarAt"
-  | "StaticVar", [f] => return mk (.staticVar (← funName f))
   | "Loc", [l] => return mk (.loc (← exp l))
   | "Call", [cf, typs, es] =>
     let fn ← callFun cf

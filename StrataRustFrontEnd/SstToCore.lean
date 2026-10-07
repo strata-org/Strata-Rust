@@ -551,8 +551,6 @@ private def expr (ab : Nat) (env : TEnv) (cur : VarPos) :
     -- procedure input — the name a contract uses, never the body copy.
     | .varAtPre v => .ok (.fvar () (vid v) none)
     | .loc l => expr ab env cur l
-    -- A `static`/`const` item: a nullary Core function symbol.
-    | .staticVar p => .ok (callFn (sanitize p) [])
     | .call fn _ args => do
       -- A call in expression position is a spec-function application:
       -- Verus never applies an exec function in spec position, and SST
@@ -1484,7 +1482,7 @@ def krate (k : Krate) (ab : Nat := 64)
     if acc.any (·.name == d.name) then acc else acc ++ [d]) []
   let dts : String → Option Datatype := fun n => allDts.find? (·.name == n)
   let tyDecls ← allDts.mapM fun d => do
-    return Core.Decl.type (← datatypeDef d) ∅
+    return Core.Decl.type (← datatypeDef d) (mdOf d.span)
   -- Ambient bitwise operators (uninterpreted), declared only when used.
   let anyBits := k.functions.any fun f =>
     (exprsOf f).any usesBitsExp ||
