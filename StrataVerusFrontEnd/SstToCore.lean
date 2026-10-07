@@ -894,7 +894,7 @@ private def stm (c : Ctx) : Stm → Except Err (List Core.Statement)
         .error (.internal s!"call to {fn}, which is not an exec/proof \
           procedure")
       let inArgs ← args.mapM fun a => do
-        return Core.CallArg.inArg (← ex a)
+        return Imperative.CallArg.inArg (← ex a)
       -- Core's `outArg` binds a variable, not a path, so a call whose
       -- destination is one (`x.f = g()`) binds a temporary and does the
       -- functional update afterwards. The temporary is named by the call
@@ -904,16 +904,16 @@ private def stm (c : Ctx) : Stm → Except Err (List Core.Statement)
          | none => pure ([], [], [])
          | some d =>
            match d.place with
-           | .local v => pure ([], [Core.CallArg.outArg (c.cur v)], [])
+           | .local v => pure ([], [Imperative.CallArg.outArg (c.cur v)], [])
            | p => do
              let tmp := vid s!"dest%{sp.span.hash}"
              let (root, whole) ← placeWrite c p (.fvar () tmp none)
              pure ([Core.Statement.init tmp (.forAll [] (← typ d.typ))
                       .nondet md],
-                   [Core.CallArg.outArg tmp],
+                   [Imperative.CallArg.outArg tmp],
                    [Core.Statement.set root whole md]) :
           Except Err (List Core.Statement ×
-                         List (Core.CallArg Core.Expression) ×
+                         List (Imperative.CallArg Core.Expression) ×
                          List Core.Statement))
       return pre ++ [Core.Statement.call (monoCallName fn typArgs)
         (inArgs ++ outArgs) md] ++ post
