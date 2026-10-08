@@ -1503,10 +1503,9 @@ def krate (k : Krate) (ab : Nat := 64)
                      inputs := [(cid "x", .ftvar "a"), (cid "y", .ftvar "a")],
                      output := .bool, body := none } ∅
   -- A `broadcast proof fn`'s conclusion becomes a global axiom. It is
-  -- *also* declared as an ordinary procedure, so that a broadcast lemma
-  -- whose proof body is in this log gets that body checked rather than
-  -- taken on faith; a lemma from elsewhere has no body and its ensures
-  -- are free, which costs nothing.
+  -- *also* declared as an ordinary procedure, so that it can be called
+  -- directly; the reader admits only body-less broadcast lemmas, so its
+  -- ensures are free, which costs nothing.
   let bcast := k.functions.filter (fun f => f.broadcastAxiom.isSome)
   let plain := k.functions
   let axiomsAndNotes ← bcast.mapM fun f =>

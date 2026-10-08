@@ -169,6 +169,9 @@ tell "your code is wrong" from "this tool cannot do it yet":
 
 - `exec`/`proof` functions with `requires`/`ensures`/`decreases`
 - `spec` functions
+- `broadcast proof fn` lemmas without a body in the log (e.g. from `vstd`),
+whose conclusions are assumed as axioms; a broadcast lemma with a body is
+rejected
 - If expressions
 - Loops (without `break` or `continue`)
 - Assignments (including assignments to fields)

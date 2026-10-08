@@ -998,6 +998,12 @@ private def function (e : SExpr) : M (Option Function) := do
   let check ← match (← field args "exec_proof_check" "FunctionSst") |> option? with
     | some c => some <$> funcCheck c
     | none => pure none
+  -- A broadcast lemma whose proof body is in this log is not axiomatic:
+  -- assuming its conclusion globally while checking that same body would
+  -- let the lemma prove itself, so only body-less (external) broadcast
+  -- lemmas are ingested.
+  if broadcastAxiom.isSome && check.isSome then
+    throw "broadcast proof fn with a body is outside the ingested fragment"
   return some { span := { span }, name, mode := m, typParams, pars := ps,
                 ret, decl, specBody, broadcastAxiom, check }
 
