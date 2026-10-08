@@ -771,6 +771,7 @@ private partial def stm (e : SExpr) : M Stm := do
     return mk (.block (← (← asList ss "block statements").mapM stm))
   | "Assert", [_id, _msg, a] => return mk (.assert (← exp a))
   | "Assume", [a] => return mk (.assume (← exp a))
+  | "Assume", [_intent, a] => return mk (.assume (← exp a))
   -- `assert(…) by(compute)`: Verus discharges it by partial evaluation
   -- and (in `Z3` mode) hands the remainder to the solver. Either way the
   -- obligation is the assertion itself, which the SMT backend can prove
