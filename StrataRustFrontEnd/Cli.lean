@@ -126,7 +126,7 @@ def verusIngestCommand : _root_.Command where
     { name := "print-sst",
       help := "Dump the ingested SST AST (after --only pruning) before any translation happens, which is what localizes a problem to the reader rather than the translation. Combine with --parse-only to dump and stop." },
     { name := "emit-core",
-      help := "Translate to Strata Core and write the Core surface text to <file> instead of verifying, so it can be fed to other Core consumers. Uses the first selected width.",
+      help := "Translate to Strata Core (pre-transformation) and write the Core surface text to <file> instead of verifying, so it can be fed to other Core consumers. Uses the first selected width.",
       takesArg := .arg "file" },
     { name := "vc-dir",
       help := "Store the generated verification conditions in <dir>.",
