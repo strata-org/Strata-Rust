@@ -39,10 +39,9 @@ which is where a reader or translation regression shows up first:
 - `ext_eq` must use the reserved `verus_ext_eq`/`verus_ext_eq_deep`
   functions, declared *uninterpreted*;
 - there must be **no** `%typinv` axiom: a sort-wide datatype invariant is
-  inconsistent (Core datatypes are freely generated over `int`), and an
-  earlier version emitted one, which made every obligation in this fixture
-  pass vacuously. The field ranges now arrive as parameter preconditions
-  (`*_range_*`), which is why `bump_field` still has one.
+  inconsistent (Core datatypes are freely generated over `int`) and would
+  make every obligation pass vacuously. Field ranges arrive as parameter
+  preconditions (`*_range_*`) instead, which is why `bump_field` has one.
 -/
 
 open Strata.Verus
@@ -66,6 +65,7 @@ private def ingest : IO Sst.Krate := do
   return { datatypes := k.datatypes,
            functions := k.functions.filter (·.name.startsWith "sst_fixtures::") }
 
+/-- The translated Core interface of the fixture crate. -/
 private def summarize : IO Unit := do
   let k ← ingest
   match ToCore.krate k 64 with
@@ -89,7 +89,7 @@ private def summarize : IO Unit := do
     | .ok _ => IO.println "typechecks: true"
     | .error m => IO.println s!"typecheck error: {m}"
 
-/-- The translated Core interface of the fixture crate. -/
+/-- The loop invariants of `count_to`. -/
 private def loopInvariants : IO Unit := do
   let k ← ingest
   for f in k.functions do

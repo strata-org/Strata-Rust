@@ -15,7 +15,7 @@ public import Strata.Languages.Core
 Reads one Verus VIR-SST log, translates it to Strata Core, and runs Core's
 verification pipeline. Defined as a `Command` so that it can be dispatched
 either by this package's own `StrataVerusIngest` executable or by a unified
-`strata` binary, exactly as `StrataPython.Cli` does.
+`strata` binary.
 
 One log in, one verification problem out. Verus emits a log per verified
 module, so a callee declared in a different module is not in scope here and
@@ -135,7 +135,7 @@ def verusIngestCommand : _root_.Command where
       help := s!"SMT solver executable (default: {Core.defaultSolver}).",
       takesArg := .arg "name" }
   ]
-  help := "Verify Rust/Verus code from one Verus VIR-SST log. Ingests a single <module>-sst.vir as emitted by `verus --log vir-sst`, translates it to Strata Core, runs Core's verification pipeline, and reports the outcome of every proof obligation. Note that SST is built during verification, so a Verus run with --no-verify emits no log at all. Verus emits one log per verified module and references callees by path, so a callee declared in another module -- anything in vstd, and any sibling module -- gets a contract-free stub: sound, but too imprecise to prove much about such a call. Ingestion is lenient at the node level: a real emission carries the broadcast lemmas pulled in from vstd, and nodes outside the ingested fragment are skipped with a note rather than aborting. See docs/VerusFrontend.md for the architecture and the supported fragment."
+  help := "Verify Rust/Verus code from one Verus VIR-SST log. Ingests a single <module>-sst.vir as emitted by `verus --log vir-sst`, translates it to Strata Core, runs Core's verification pipeline, and reports the outcome of every proof obligation. Note that SST is normally built only during verification, so a Verus run with --no-verify also needs --build-sst to emit a log. Verus emits one log per verified module and references callees by path, so a callee declared in another module -- anything in vstd, and any sibling module -- gets a contract-free stub: sound, but too imprecise to prove much about such a call. Ingestion is lenient at the node level: a real emission carries the broadcast lemmas pulled in from vstd, and nodes outside the ingested fragment are skipped with a note rather than aborting. See docs/VerusFrontend.md for the architecture and the supported fragment."
   callback := fun v pflags => do
     let only? := pflags.getString "only"
     let vcDir? := pflags.getString "vc-dir"

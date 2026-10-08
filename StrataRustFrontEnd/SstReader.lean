@@ -15,8 +15,8 @@ import Strata.Util.Tactics
 
 Parses the S-expressions of an SST log (`verus --log vir-sst`, emitted as
 one `<module>-sst.vir` per verified module) into the `Strata.Verus.Sst`
-fragment. Unlike `--log vir-simple`, SST is built *during* verification,
-so `--no-verify` produces no SST log at all.
+fragment. SST is normally built only during verification, so
+`--no-verify` alone produces no SST log; `--build-sst` forces it.
 
 The encoding is Verus's `ToDebugSNode` derive plus the custom impls in
 `source/vir/src/printer.rs`:
@@ -42,13 +42,7 @@ Two things this reader must get exactly right:
   Getting that wrong would collapse two distinct temporaries (`tmp%%` at
   different ids) into one name and silently shrink the verified set.
 
-  A `VarBinder` used to be the exception -- `printer.rs` printed its name
-  *already* flattened (`(-> i$ …)`), so a binder and the occurrences in
-  its body agreed only if this reader's flattening matched Verus's
-  exactly. It is now structural like everywhere else, so they agree by
-  construction; `binderName` still accepts the old form.
-
-* **Nothing dropped silently.** As in `VirReader`, a construct outside
+* **Nothing dropped silently.** A construct outside
   the fragment is a descriptive error naming it. The few nodes treated as
   transparent (`Box`/`Unbox`, trigger and diagnostic markers) are
   annotations with no semantic content, and each says so at its arm.
@@ -332,7 +326,7 @@ private def wrapperHeads : List String :=
    "TriggerAnnotation", "ArrayLiteralKind", "Primitive"]
 
 /-- Keyworded struct renders whose `X` the printer drops, renamed back so
-    the parsers shared with `VirReader` recognize them. The rename is
+    the parse functions recognize them. The rename is
     guarded on the keyword field, so the *type* node
     `(Datatype (Path p) args decorations)` -- which has no keywords -- is
     left alone. -/
@@ -409,11 +403,9 @@ private def varIdent (e : SExpr) : M String := do
   | none => throw s!"VarIdent without disambiguator: {Std.format e}"
 
 /-- The name of a `VarBinder`. The printer renders it structurally, like
-    every other `VarIdent` (`(-> (VarIdent "i" (VarIdentDisambiguate …)) a)`);
-    older logs render it already flattened (`(-> i$ a)`), which is accepted
-    too because the flattening *is* what `varIdent` computes. Either way a
-    binder and the occurrences in its body now agree by construction rather
-    than by this reader replicating Verus's suffix scheme exactly.
+    every other `VarIdent` (`(-> (VarIdent "i" (VarIdentDisambiguate …)) a)`).
+    An already-flattened atom (`(-> i$ a)`) is accepted too, since the
+    flattening is what `varIdent` computes.
 
     Not for `Binder` (as opposed to `VarBinder`) names — a constructor's
     field label is a plain `Ident`, never a `VarIdent`. -/
@@ -1065,7 +1057,7 @@ structure Skip where
       obligations were dropped along with it. -/
   droppedCheck : Bool
 
-/-- Lenient ingestion, as `VirReader.krateLenient`: a parse error is
+/-- Lenient ingestion: a parse error is
     fatal (the file is not an SST log), but a *node* outside the fragment
     is collected as a `Skip` and skipped. An SST log carries every
     function the module's verification touched, including `vstd` ones,

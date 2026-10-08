@@ -10,12 +10,12 @@ import Strata.Languages.Core
 /-! ## End-to-end: every obligation of the SST fixture crate is proved
 
 Ingests the checked-in `verus --log vir-sst` emission
-(`StrataTest/Languages/Verus/fixtures/sst-fixtures-sst.vir`), translates
+(`StrataRustFrontEndTest/fixtures/sst-fixtures-sst.vir`), translates
 it to Strata Core and discharges every proof obligation — the same path
-`StrataVerusIngest` takes. It lives here rather than under `StrataTest/`
-because it needs `cvc5`/`z3` on `PATH`.
+`StrataVerusIngest` takes. It lives here rather than under
+`StrataRustFrontEndTest/` because it needs `cvc5`/`z3` on `PATH`.
 
-`StrataTest/Languages/Verus/SstToCoreTest.lean` pins the *translated
+`StrataRustFrontEndTest/SstToCoreTest.lean` pins the *translated
 interface* of the same fixture; this test pins the part that matters most,
 namely that Verus's own verdict on the same file is reproduced through
 Strata. A regression that quietly weakens an obligation — an assumption

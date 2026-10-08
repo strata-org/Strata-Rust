@@ -10,8 +10,8 @@ import Strata.Util.Tactics
 /-!
 # S-expressions in Verus's `sise` dialect
 
-Verus logs its intermediate representations (`--log-all` / `--log vir`,
-stopping before verification with `--no-verify`) as S-expressions produced by
+Verus logs its intermediate representations (e.g. `--log vir-sst`) as
+S-expressions produced by
 the Rust `sise` crate (`source/vir/src/printer.rs`).
 This module defines the S-expression tree and a parser for that dialect:
 
@@ -61,7 +61,7 @@ a quoted atom into the log. That function emits, per character:
 Note that `"` never appears inside the body -- it is always `\u{22}` --
 so the closing quote is unambiguous.
 Furthermore, a backslash always indicates an escaped character.
-If we a backslash followed by a character we don't recognize as an
+If we see a backslash followed by a character we don't recognize as an
 escape, we can immediately error as unsupported. -/
 
 /-- The value of a single hex digit. -/

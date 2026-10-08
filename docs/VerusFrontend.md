@@ -197,7 +197,7 @@ What Strata's verdicts rely on, beyond Strata's own pipeline:
 1. **Verus's front half — which at an SST cut is most of Verus.**
    Everything above the ingestion point: rustc, borrow checking (also
    re-run on ghost code), mode checking, resolution inference,
-   `ast_simplify`, `poly`, and `ast_to_sst`. This includes statement-hoisting, pattern-lowering, the `&mut`
+   `ast_simplify`, and `ast_to_sst`. This includes statement-hoisting, pattern-lowering, the `&mut`
    prophecy encoding, and proof obligations from built-in operators.
 
    This trust is, of course, shared with Verus itself, which has a large number of tests.
@@ -218,9 +218,9 @@ the cut and replaced by Strata's pipeline.
 
 Tests are currently minimal. We have just one Rust file that exercises a handful of features.
 
-`fixtures/sst-fixtures.rs` is the source and
-`fixtures/sst-fixtures-sst.vir` an unmodified `verus --log vir-sst`
-emission for it; `fixtures/regenerate-fixtures.sh` refreshes the latter
+`StrataRustFrontEndTest/fixtures/sst-fixtures.rs` is the source and
+`StrataRustFrontEndTest/fixtures/sst-fixtures-sst.vir` an unmodified `verus --log vir-sst`
+emission for it; `StrataRustFrontEndTest/fixtures/regenerate-fixtures.sh` refreshes the latter
 from the former. 
 
 Two tests read it:

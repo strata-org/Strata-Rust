@@ -40,8 +40,7 @@ inductive Err where
 private def Err.msg : Err → String
   | .unsupported m | .internal m => m
 
-/-- Attribute an error to an enclosing declaration, keeping its category.
-    Flattening to a string here is what used to lose the category. -/
+/-- Attribute an error to an enclosing declaration, keeping its category. -/
 def Err.withContext (ctx : String) : Err → Err
   | .unsupported m => .unsupported s!"{ctx}: {m}"
   | .internal m => .internal s!"{ctx}: {m}"
@@ -226,8 +225,8 @@ the generated constructor/tester/selector names agree with
 `@`, `$` and `&` alone and maps `%` to `_`, which would fuse the distinct
 locals `x!` and `x@`. `vname` escapes each sigil to a distinct
 `_`-prefixed digraph and doubles a literal `_`, so it is injective — and
-so the derived `_cur`/`_fut`/`_c` suffixes cannot collide with a user
-variable either (a source `x_cur` escapes to `x__cur`). -/
+so the derived `_c` suffix cannot collide with a user
+variable either (a source `x_c` escapes to `x__c`). -/
 private def vname (s : String) : String :=
   let s := s.replace "_" "__"
   let s := (s.replace "::" ".").replace "~" "_t"
@@ -375,9 +374,7 @@ private def slicePrim (fn : String) (args : List Core.Expression.Expr) :
 
 /-- Types. Every VIR integer type maps to Core's mathematical `int`, with
     the range re-entering as a condition; decorations and boxing identify
-    with their core; a `&mut T` is the pair datatype. (`VirToCore.typ`
-    refuses `&mut` outside parameter position, which is the difference
-    that makes this a separate function rather than a reuse.) -/
+    with their core; a `&mut T` is the pair datatype. -/
 private def typ : Typ → Except Err LMonoTy
   | .bool => .ok (.tcons "bool" [])
   | .int _ => .ok (.tcons "int" [])
@@ -421,8 +418,7 @@ private def usesMutRef : Typ → Bool
   | .decorate _ t | .boxed t => usesMutRef t
   | _ => false
 
-/-- Signed truncation to `b` bits, matching M0's `IntRange.wrap`: with
-    `r := iv mod 2^b` (euclidean, non-negative), the value is `r` below
+/-- Signed truncation to `b` bits: with `r := iv mod 2^b` (euclidean, non-negative), the value is `r` below
     the sign boundary and `r - 2^b` above it. -/
 private def signedWrap (iv : Core.Expression.Expr) (b : Nat) : Core.Expression.Expr :=
   let m : Int := 2 ^ b
@@ -456,7 +452,7 @@ private def mkQuant (qk : Lambda.QuantifierKind) (binders : List (String × LMon
 /-- The type invariant of `t` at an already-translated Core expression: a
     bounded integer is in range, a `&mut` is invariant in both
     projections, and everything else is unconstrained here (a datatype's
-    field ranges come from `dtInvariantAxioms` instead). Shared by
+    field ranges come from `typInvDeep` instead). Shared by
     `HasType` and the range preconditions on parameters.
     TODO: revisit after fixing polymorphism
   -/
@@ -967,8 +963,8 @@ end
 /-! ## Collectors
 
 Crate-level scans over the SST fragment: which functions are called
-(with which type arguments), which queries occur, and whether ambient
-bitwise operators are used. -/
+(with which type arguments), and whether ambient bitwise operators or
+extensional equality are used. -/
 
 mutual
 
@@ -1349,7 +1345,7 @@ private def stubProcs (k : Krate) (declared : String → Bool) :
     | .error e => notes := notes ++ [s!"{fn}: {e}"]
   return (out, notes)
 
-/-! ## Ordering, axioms and queries -/
+/-! ## Ordering and axioms -/
 
 -- TODO: I think it's unsound to do topo order at the module level;
 -- we need to do it crate-wide.

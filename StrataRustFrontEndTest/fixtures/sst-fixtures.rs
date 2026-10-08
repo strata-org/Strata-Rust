@@ -20,8 +20,8 @@ fn add_checked(a: u32, b: u32) -> (r: u32)
     a + b
 }
 
-/// A `&mut` parameter: two Core inputs (`x_cur`, `x_fut`) and a running
-/// current `x_c`, with the prophecy pinned by SST's resolution assume.
+/// A `&mut` parameter: one `MutRef` Core input holding the prophecy pair,
+/// with the prophecy pinned by SST's resolution assume.
 fn incr(x: &mut u32)
     requires *old(x) < 100,
     ensures *final(x) == *old(x) + 1,
@@ -108,8 +108,8 @@ fn set_nested_field(x: Nested) -> (y: Nested)
     r
 }
 
-/// Arithmetic on a field: needs the datatype type invariant, since the
-/// overflow check is stated over a selector application.
+/// Arithmetic on a field: needs the field's range precondition, since
+/// the overflow check is stated over a selector application.
 fn bump_field(p: Pair) -> (q: Pair)
     requires p.a < 100,
     ensures q.a == p.a + 1,
