@@ -569,6 +569,15 @@ private def expr (ab : Nat) (env : TEnv) (cur : VarPos) :
     | .binary op l r => do
       let l' ← expr ab env cur l
       let r' ← expr ab env cur r
+      -- Ambient bitwise: an uninterpreted per-operator function taking
+      -- the operand width. Fully uninterpreted, so nothing about these
+      -- operators can be proved. Verus's ambient encoding is the same,
+      -- but it recovers the missing facts from `by(bit_vector)` queries,
+      -- which this fragment does not ingest.
+      -- TODO: These operators should not take the bitwidth.
+      let ambientBit (opName : String) := do
+        let (w, _) ← bvWidthC l.typ
+        .ok (callFn s!"verus_bit_{opName}" [.intConst () w, l', r'])
       match op with
       | .add => .ok (numBin .Add l' r')
       | .sub => .ok (numBin .Sub l' r')
@@ -586,17 +595,10 @@ private def expr (ab : Nat) (env : TEnv) (cur : VarPos) :
       | .or => .ok (bin (.bool .Or) l' r')
       | .implies => .ok (bin (.bool .Implies) l' r')
       | .index => .ok (seqSelect l' r')
-      | .bitAnd | .bitOr | .bitXor | .shr => do
-        -- Ambient bitwise: an uninterpreted per-operator function taking
-        -- the operand width. Fully uninterpreted, so nothing about these
-        -- operators can be proved. Verus's ambient encoding is the same,
-        -- but it recovers the missing facts from `by(bit_vector)` queries,
-        -- which this fragment does not ingest.
-        -- TODO: These operators should not take the bitwidth.
-        let (w, _) ← bvWidthC l.typ
-        let opName := match op with
-          | .bitAnd => "bitand" | .bitOr => "bitor" | _ => "bitxor"
-        .ok (callFn s!"verus_bit_{opName}" [.intConst () w, l', r'])
+      | .bitAnd => ambientBit "bitand"
+      | .bitOr => ambientBit "bitor"
+      | .bitXor => ambientBit "bitxor"
+      | .shr => ambientBit "shr"
       | .shl width signExtend => do
         let w := width.bits ab
         -- TODO: This check is not necessary.
