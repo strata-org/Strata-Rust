@@ -200,10 +200,10 @@ def CallFun.path : CallFun → String
 /-- `ast::UnaryOp` (fragment). -/
 inductive UnOp where
   | not
-  /-- `Clip { range, truncate }`. In SST a *non*-truncating clip has
-      already had its obligation materialized as a separate `Assert`
-      statement, so every surviving clip is a value computation. -/
-  | clip (range : IntRange) (truncate : Bool)
+  /-- `Clip { range, truncate }`: wrap the operand into `range`. Every
+      clip in SST is truncating (a non-truncating clip's obligation is
+      materialized as a separate `Assert`), so the reader drops the flag. -/
+  | clip (range : IntRange)
   /-- `BitNot(width?)`: flip every bit, then clip to `width` if given. -/
   | bitNot (width : Option Nat)
   /-- `MutRefCurrent`: the value a mutable reference holds now. -/

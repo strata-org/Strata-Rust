@@ -670,7 +670,7 @@ private def unary (ab : Nat) (env : TEnv) (cur : VarPos) (op : UnOp) (a : Exp) :
     Except Err Core.Expression.Expr := do
   match op with
   | .not => return un (.bool .Not) (← expr ab env cur a)
-  | .clip range true =>
+  | .clip range =>
     -- A truncating clip is Rust's wrapping cast/arithmetic.
     let iv ← expr ab env cur a
     match range with
@@ -680,11 +680,6 @@ private def unary (ab : Nat) (env : TEnv) (cur : VarPos) (op : UnOp) (a : Exp) :
     | .usize => return numBin .Mod iv (.intConst () (2 ^ ab))
     | .i b => return signedWrap iv b
     | .isize => return signedWrap iv ab
-  | .clip _ false =>
-    -- A non-truncating clip asserts its operand is already in range, and
-    -- SST has already materialized that obligation as an `Assert
-    -- (HasType …)` statement — so on values the clip is the identity.
-    expr ab env cur a
   | .bitNot w =>
     -- Flip every bit of the two's-complement representation (`-x - 1`),
     -- then clip to `w` bits when a width is given.

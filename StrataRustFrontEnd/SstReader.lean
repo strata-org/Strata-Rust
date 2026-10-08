@@ -473,9 +473,9 @@ private def unOp (e : SExpr) : M (Option UnOp) := do
   match h with
   | "Not" => return some .not
   | "Clip" =>
-    let r ← intRange (← field args "range" "Clip")
-    let t ← asAtom (← field args "truncate" "Clip") "Clip truncate"
-    return some (.clip r (t == "true"))
+    -- `truncate` is ignored; this has to do with Verus recommendations
+    -- and is already discharged by SST.
+    return some (.clip (← intRange (← field args "range" "Clip")))
   | "BitNot" =>
     match args[0]?.bind option? with
     | none => return some (.bitNot none)
