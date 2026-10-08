@@ -159,6 +159,12 @@ def verusIngestCommand : _root_.Command where
     -- definitions, with `SstToCore.krate`'s fallback for the ones outside
     -- the fragment. Datatypes are all kept (type declarations carry no
     -- obligations).
+    -- A prefix that selects nothing is a typo, not a verified module. A
+    -- prefix that selects only skipped functions is caught below as a
+    -- known limitation instead.
+    if let some p := only? then
+      unless k.functions.any (keep ·.name) || skipped.any (keep ·.1) do
+        exitUserError s!"--only {p} matches no function in {v[0]}"
     let mut reachable : List String :=
       (k.functions.filter (keep ·.name)).map (·.name)
     let mut frontier := reachable
@@ -260,6 +266,13 @@ def verusIngestCommand : _root_.Command where
           | .solverTimeout _ => failed := failed + 1
       total := total + results.size
     IO.println s!"obligations: {total}, unproved: {failed}, tool errors: {broken}"
+    -- Zero obligations is vacuous success only if nothing was dropped on
+    -- the way in; otherwise the skipped nodes are what went unverified.
+    let reportedSkips := skipped.filter (keep ·.1)
+    if total == 0 && !reportedSkips.isEmpty then
+      exitKnownLimitation
+        s!"no obligations generated, but {reportedSkips.length} function(s) \
+           were skipped during ingestion"
     unless broken == 0 do
       exitInternalError s!"{broken} of {total} obligation(s) could not be \
         encoded or discharged"
