@@ -4,6 +4,21 @@ Lowers Rust/[Verus](https://github.com/verus-lang/verus) into Strata Core
 from which Core's pipeline generates verification conditions and discharges them via SMT
 (or possibly perform other analyses).
 
+## Verus dependency
+
+In the long run, we should depend on the Verus brazil package
+(ideally once this project has matured and doesn't need so many fixes into Verus mainline).
+In the meantime, this package uses checked-in fixtures.
+
+To regenerate the fixtures or test on your own Rust files, you will of course
+need Verus installed. The 2026.10.04 release should work:
+
+https://github.com/verus-lang/verus/releases/tag/release%2F0.2026.10.04.426d8b0
+
+If you're using an old Verus, it may not have the `--build-sst` flag. 
+You can work around this by removing `--build-sst --no-verify` from the command line.
+(This will cause Verus to do its own SMT checking; you'll need to ignore the output.)
+
 ## Quick demo
 
 Create a test file (`test.rs`):
@@ -62,8 +77,3 @@ translation.
 | `StrataRustFrontEndTest/`           | Elaboration-time tests, and the checked-in fixture                                            |
 | `StrataRustFrontEndTestExtra/`      | Tests needing SMT solvers                                                                     |
 
-## Verus dependency
-
-In the long run, we should depend on the Verus brazil package
-(ideally once this project has matured and doesn't need so many fixes into Verus mainline).
-In the meantime, this package uses checked-in fixtures.
