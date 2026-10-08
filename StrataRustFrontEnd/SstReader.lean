@@ -1046,9 +1046,32 @@ private def krate (input : String) : M Krate := do
       functions := f :: functions
   return { datatypes := datatypes.reverse, functions := functions.reverse }
 
+/-- Whether a top-level node is a `FunctionSst` carrying an
+    `exec_proof_check`, i.e. whether skipping it drops obligations. A
+    `FunctionSst` missing the field entirely is malformed, so it counts as
+    carrying one: the answer must err towards "something went unverified". -/
+private def hasFuncCheck (n : SExpr) : Bool :=
+  let core := match n with
+    | .list [.atom "@", _, x] => x
+    | x => x
+  match core with
+  | .list (.atom "FunctionSst" :: args) =>
+    match field? args "exec_proof_check" with
+    | some c => (option? c).isSome
+    | none => true
+  | _ => false
+
+/-- A top-level node `krateLenient` skipped. -/
+structure Skip where
+  name : String
+  err : String
+  /-- The node was a function with a `FuncCheckSst`, so its proof
+      obligations were dropped along with it. -/
+  droppedCheck : Bool
+
 /-- Lenient ingestion, as `VirReader.krateLenient`: a parse error is
     fatal (the file is not an SST log), but a *node* outside the fragment
-    is collected as `(name, error)` and skipped. An SST log carries every
+    is collected as a `Skip` and skipped. An SST log carries every
     function the module's verification touched, including `vstd` ones,
     and any single one of them being out of the fragment must not make
     the module's own functions unreachable.
@@ -1057,7 +1080,7 @@ private def krate (input : String) : M Krate := do
     as an abstract stub (name and type parameters only), so signatures
     mentioning it keep type-checking against an uninterpreted sort. -/
 def krateLenient (input : String) :
-    Except String (Krate × List (String × String)) := do
+    Except String (Krate × List Skip) := do
   let nodes := (← parseSExprs input).map normalize
   let mut datatypes := []
   let mut functions := []
@@ -1078,8 +1101,10 @@ def krateLenient (input : String) :
       match (datatypeStub n : Except String (Option Datatype)) with
       | .ok (some d) =>
         datatypes := d :: datatypes
-        skipped := (nodeName n, s!"{err} (retained as abstract type)") :: skipped
-      | _ => skipped := (nodeName n, err) :: skipped
+        skipped := { name := nodeName n, err := s!"{err} (retained as abstract type)",
+                     droppedCheck := hasFuncCheck n } :: skipped
+      | _ =>
+        skipped := { name := nodeName n, err, droppedCheck := hasFuncCheck n } :: skipped
   return ({ datatypes := datatypes.reverse, functions := functions.reverse },
           skipped.reverse)
 

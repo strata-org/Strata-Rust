@@ -33,7 +33,7 @@ private def check : IO Unit := do
     "StrataRustFrontEndTest" / "fixtures" / "sst-fixtures-sst.vir"
   let contents ← IO.FS.readFile path
   let (k, skipped) ← IO.ofExcept (Reader.krateLenient contents)
-  for (name, err) in skipped do
+  for { name, err, .. } in skipped do
     unless name.startsWith "vstd::" do
       throw (IO.userError s!"fixture node failed to ingest: {name}: {err}")
   -- Nothing is filtered: this test exists to reproduce what

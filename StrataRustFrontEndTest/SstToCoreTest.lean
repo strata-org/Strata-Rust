@@ -58,7 +58,7 @@ private def fixtureText : String :=
 private def ingest : IO Sst.Krate := do
   let (k, skipped) ← IO.ofExcept (Reader.krateLenient fixtureText)
   -- Every skip must be a vstd node: the fixture crate ingests completely.
-  for (name, err) in skipped do
+  for { name, err, .. } in skipped do
     unless name.startsWith "vstd::" do
       throw (IO.userError s!"fixture node failed to ingest: {name}: {err}")
   -- Datatypes are all kept: a type declaration carries no obligation, and

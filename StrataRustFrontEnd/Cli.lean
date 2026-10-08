@@ -92,7 +92,7 @@ private def parseArch (pflags : ParsedFlags) : IO (List Nat) :=
 
 /-- Read one module log. -/
 private def ingestFile (file : String) :
-    IO (Sst.Krate × List (String × String)) := do
+    IO (Sst.Krate × List Reader.Skip) := do
   let contents ← try IO.FS.readFile file
     catch e => exitUserError s!"cannot read {file}: {e}"
   match Reader.krateLenient contents with
@@ -163,7 +163,7 @@ def verusIngestCommand : _root_.Command where
     -- prefix that selects only skipped functions is caught below as a
     -- known limitation instead.
     if let some p := only? then
-      unless k.functions.any (keep ·.name) || skipped.any (keep ·.1) do
+      unless k.functions.any (keep ·.name) || skipped.any (keep ·.name) do
         exitUserError s!"--only {p} matches no function in {v[0]}"
     let mut reachable : List String :=
       (k.functions.filter (keep ·.name)).map (·.name)
@@ -190,7 +190,7 @@ def verusIngestCommand : _root_.Command where
     -- verified set. Without --only, skips remain notes: real emissions
     -- carry vstd nodes outside the fragment by design.
     let mut inScopeSkips : List String := []
-    for (name, err) in skipped do
+    for { name, err, .. } in skipped do
       if keep name then
         match only? with
         | some _ =>
@@ -266,17 +266,23 @@ def verusIngestCommand : _root_.Command where
           | .solverTimeout _ => failed := failed + 1
       total := total + results.size
     IO.println s!"obligations: {total}, unproved: {failed}, tool errors: {broken}"
-    -- Zero obligations is vacuous success only if nothing was dropped on
-    -- the way in; otherwise the skipped nodes are what went unverified.
-    let reportedSkips := skipped.filter (keep ·.1)
-    if total == 0 && !reportedSkips.isEmpty then
-      exitKnownLimitation
-        s!"no obligations generated, but {reportedSkips.length} function(s) \
-           were skipped during ingestion"
     unless broken == 0 do
       exitInternalError s!"{broken} of {total} obligation(s) could not be \
         encoded or discharged"
     unless failed == 0 do
       exitFailuresFound s!"{failed} of {total} obligation(s) unproved"
+    -- Everything that was checked passed, but that is not a verdict on the
+    -- module if a skipped function's `FuncCheckSst` took obligations with
+    -- it, or if nothing was checked at all while something was skipped.
+    let reportedSkips := skipped.filter (keep ·.name)
+    let droppedChecks := reportedSkips.filter (·.droppedCheck)
+    unless droppedChecks.isEmpty do
+      exitKnownLimitation
+        s!"{droppedChecks.length} function(s) with a proof obligation went unverified: \
+           their bodies are outside the ingested fragment"
+    if total == 0 && !reportedSkips.isEmpty then
+      exitKnownLimitation
+        s!"no obligations generated, but {reportedSkips.length} function(s) \
+           were skipped during ingestion"
 
 end Strata.Verus.Cli
