@@ -164,7 +164,11 @@ def verusIngestCommand : _root_.Command where
     -- known limitation instead.
     if let some p := only? then
       unless k.functions.any (keep ·.name) || skipped.any (keep ·.name) do
-        exitUserError s!"--only {p} matches no function in {v[0]}"
+        let names := (k.functions.map (·.name) ++ skipped.map (·.name)).eraseDups
+          |>.toArray.qsort (· < ·)
+        let listing := String.intercalate "\n" (names.toList.map ("  " ++ ·))
+        exitUserError s!"--only {p} matches no function in {v[0]}; \
+          the functions it contains are:\n{listing}"
     let mut reachable : List String :=
       (k.functions.filter (keep ·.name)).map (·.name)
     let mut frontier := reachable
