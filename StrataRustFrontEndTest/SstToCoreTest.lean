@@ -15,7 +15,7 @@ vir-sst` emission for `fixtures/sst-fixtures.rs` (regenerate both with
 
 This test covers ingestion and translation only, so it needs no SMT
 solver and runs as part of `lake build`. The end-to-end obligation check
-is `StrataTestExtra/Languages/Verus/SstFixtureVerifyTest.lean`.
+is `StrataRustFrontEndTestExtra/SstFixtureVerifyTest.lean`.
 
 Each fixture item pins one shape (see the doc comments in
 `sst-fixtures.rs`); the summary below is the translated Core interface,

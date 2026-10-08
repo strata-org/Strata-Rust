@@ -399,9 +399,6 @@ private def datatypeDef (d : Datatype) : Except Err Core.TypeDecl := do
   let constrs ← d.variants.mapM fun v => do
     let args ← v.fields.mapM fun (fname, ty) => do
       return ((cid (fieldName v.name fname)), (← typ ty))
-    -- testerName must match `testerRef` (the DDM convention
-    -- `dt..is<ctor>`); LConstr's default (`is<ctor>`) diverges, which
-    -- broke variant tests post-translation (finding #13).
     return ({ name := cid (ctorName d.name v.name), args,
               testerName := testerRef d.name v.name } : Lambda.LConstr Unit)
   if h : constrs.length != 0 then
@@ -483,17 +480,11 @@ private def typInvOf (ab : Nat) : Typ → Core.Expression.Expr →
     This is the entry-level counterpart of `typInvOf`: where a value comes
     in from outside — a parameter, or a variable a loop havocs — Rust's
     typing says not only that a bounded integer is in range but that every
-    bounded integer *reachable* in the value is. Without it nothing can be
-    proved about arithmetic on a struct field, since a field read is only a
-    selector application whose result type is Core's unbounded `int`.
+    bounded integer *reachable* in the value is. 
 
-    It has to be an assumption at entry rather than a global axiom about
-    the datatype sort. A sort-wide axiom (`∀ x : T. 0 <= x.a`) is
-    *inconsistent*: Core datatypes are freely generated over `int`, so
-    `T_mk(-1)` inhabits the sort, and an inconsistent context proves
-    everything. An earlier version of this front-end emitted exactly that
-    axiom, and every obligation in a module declaring such a struct passed
-    vacuously.
+    For example, if the datatype has a field of type `u8`, the Core
+    datatype will have a field of type `int`, so we need to apply
+    the bounds that it will be in the range [0, 256).
 
     `fuel` bounds the expansion so that a recursive datatype terminates;
     stopping early only loses facts. (TODO: fuel is probably not necessary since

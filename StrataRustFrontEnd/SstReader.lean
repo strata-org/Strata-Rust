@@ -84,11 +84,7 @@ private def headed (e : SExpr) (what : String) : M (String × List SExpr) := do
   | .list (.atom h :: args) => return (h, args)
   | _ => throw s!"{what}: expected a headed list, got {Std.format e}"
 
-/-- A payload-free enum node: the head names the variant and there must
-    be nothing else. Anything more is information the reader would drop
-    -- and dropped arguments have already cost us a soundness bug (e2e
-    finding #9: overflow obligations annotated on `ArithOp`); a new
-    payload must be handled, never ignored. -/
+/-- A payload-free enum node. -/
 private def enumHead (e : SExpr) (what : String) : M String := do
   let (h, args) ← headed e what
   unless args.isEmpty do
