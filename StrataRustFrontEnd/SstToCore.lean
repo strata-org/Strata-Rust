@@ -174,8 +174,14 @@ private def numBin (k : Core.NumericOpKind) (l r : Core.Expression.Expr) : Core.
 private def callFn (name : String) (args : List Core.Expression.Expr) : Core.Expression.Expr :=
   args.foldl (fun acc a => .app () acc a) (.op () name none)
 
+/-- The surrogate code points `0xD800..=0xDFFF`, the one gap in the
+    Unicode scalar values `0..=0x10FFFF` a `char` ranges over. -/
+private def surrogateLo : Int := 0xD800
+private def surrogateHi : Int := 0xDFFF
+
 /-- Inclusive `(lo?, hi?)` bounds of a VIR integer range, at word width
-    `ab` (for `usize`/`isize`). -/
+    `ab` (for `usize`/`isize`). For `char` these are the outer bounds only;
+    `rangeCond` also excludes the surrogates. -/
 private def rangeBounds (ab : Nat) : IntRange → (Option Int × Option Int)
   | .int => (none, none)
   | .nat => (some 0, none)
@@ -185,17 +191,23 @@ private def rangeBounds (ab : Nat) : IntRange → (Option Int × Option Int)
   | .isize => (some (-(2 ^ (ab - 1))), some (2 ^ (ab - 1) - 1))
   | .char => (some 0, some 1114111)  -- Unicode scalar values (0..=0x10FFFF)
 
-/-- `lo <= e && e <= hi` (or the applicable one-sided part) for a range.
-    TODO: This range is not specific enough for chars -/
+/-- `lo <= e && e <= hi` (or the applicable one-sided part) for a range,
+    and for `char` also `!(surrogateLo <= e && e <= surrogateHi)`. -/
 private def rangeCond (ab : Nat) (r : IntRange) (e : Core.Expression.Expr) : Option Core.Expression.Expr :=
   let (lo?, hi?) := rangeBounds ab r
   let loC := lo?.map (fun lo => numBin .Le (.intConst () lo) e)
   let hiC := hi?.map (fun hi => numBin .Le e (.intConst () hi))
-  match loC, hiC with
-  | some l, some h => some (bin (.bool .And) l h)
-  | some l, none => some l
-  | none, some h => some h
-  | none, none => none
+  let bounds := match loC, hiC with
+    | some l, some h => some (bin (.bool .And) l h)
+    | some l, none => some l
+    | none, some h => some h
+    | none, none => none
+  match r, bounds with
+  | .char, some b =>
+    let surrogate := bin (.bool .And) (numBin .Le (.intConst () surrogateLo) e)
+      (numBin .Le e (.intConst () surrogateHi))
+    some (bin (.bool .And) b (un (.bool .Not) surrogate))
+  | _, b => b
 
 /-- Is this the unit type? -/
 private def isUnitRet (t : Typ) : Bool :=
@@ -417,6 +429,23 @@ private def usesMutRef : Typ → Bool
   | .slice elem => usesMutRef elem
   | .decorate _ t | .boxed t => usesMutRef t
   | _ => false
+
+/-- `if e < lo then lo else e`. -/
+private def clampBelow (lo : Int) (e : Core.Expression.Expr) : Core.Expression.Expr :=
+  .ite () (numBin .Lt e (.intConst () lo)) (.intConst () lo) e
+
+/-- `e` clamped into the `char` range: below `0` to `0`, above `0x10FFFF`
+    to `0x10FFFF`, and a surrogate down to `surrogateLo - 1`, the scalar
+    value just below the gap. Verus's own `charClip` is uninterpreted
+    apart from mapping into the range and fixing every value already in
+    it, which this satisfies. -/
+private def charClamp (e : Core.Expression.Expr) : Core.Expression.Expr :=
+  let hi : Int := 0x10FFFF
+  let inGap := bin (.bool .And) (numBin .Le (.intConst () surrogateLo) e)
+    (numBin .Le e (.intConst () surrogateHi))
+  clampBelow 0 <|
+    .ite () (numBin .Lt (.intConst () hi) e) (.intConst () hi) <|
+      .ite () inGap (.intConst () (surrogateLo - 1)) e
 
 /-- Signed truncation to `b` bits: with `r := iv mod 2^b` (euclidean, non-negative), the value is `r` below
     the sign boundary and `r - 2^b` above it. -/
@@ -658,11 +687,15 @@ private def unary (ab : Nat) (env : TEnv) (cur : VarPos) (op : UnOp) (a : Exp) :
   match op with
   | .not => return un (.bool .Not) (← expr ab env cur a)
   | .clip range =>
-    -- A truncating clip is Rust's wrapping cast/arithmetic.
+    -- A truncating clip is Rust's wrapping cast/arithmetic. `nat` and
+    -- `char` have no wrapping; Verus's `nClip`/`charClip` only promise a
+    -- value in range that equals the operand whenever the operand is
+    -- already in range, and clamping is such a value.
     let iv ← expr ab env cur a
     match range with
-    | .int | .nat => return iv
-    | .char => return iv -- TODO: this truncation should be implemented
+    | .int => return iv
+    | .nat => return clampBelow 0 iv
+    | .char => return charClamp iv
     | .u b => return numBin .Mod iv (.intConst () (2 ^ b))
     | .usize => return numBin .Mod iv (.intConst () (2 ^ ab))
     | .i b => return signedWrap iv b
