@@ -126,7 +126,10 @@ The front-end is five files in `StrataRustFrontEnd/`:
   `Datatype`) that every VIR stage shares;
 - `SstReader.lean` — `Sst.Reader.krateLenient : String → Except String
   (Krate × List (String × String))` parses a `<module>-sst.vir` file,
-  collecting per-node skips rather than aborting on the first one;
+  collecting per-node skips of out-of-fragment constructs rather than
+  aborting on the first one (a node whose shape does not match the Verus
+  log format, e.g. an unknown top-level node or a renamed struct, is an
+  error instead);
 - `SstToCore.lean` — `Sst.ToCore.krate : Krate → Nat → … → Except String
   (Core.Program × List String)` translates it to Core;
 - `Cli.lean` — `verusIngestCommand`, the `Strata.Cli.Framework` `Command`

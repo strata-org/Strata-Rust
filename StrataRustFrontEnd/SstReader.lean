@@ -56,7 +56,27 @@ namespace Strata.Verus.Sst
 
 namespace Reader
 
-private abbrev M := Except String
+/-- Why a node could not be read. -/
+private inductive Err where
+  /-- A construct the reader recognizes but does not ingest. Lenient
+      ingestion skips the node it occurs in. -/
+  | outside (msg : String)
+  /-- The log does not have the shape this reader was written against: an
+      unknown top-level node, a struct node under an unexpected head, or a
+      required field missing. That is a change in Verus's log format, not
+      a fragment gap, and skipping the node would silently shrink the
+      verified set, so it fails ingestion outright. -/
+  | malformed (msg : String)
+
+private abbrev M := Except Err
+
+/-- A plain message is a fragment gap; a format mismatch is thrown as
+    `.malformed` explicitly. -/
+private instance : MonadExceptOf String M where
+  throw m := throw (Err.outside m)
+  tryCatch x h := match x with
+    | .error (.outside m) => h m
+    | r => r
 
 /-- Look up a `:keyword` field in a derived-struct node's argument list. -/
 private def field? (args : List SExpr) (name : String) : Option SExpr :=
@@ -70,13 +90,19 @@ private def field? (args : List SExpr) (name : String) : Option SExpr :=
 private def field (args : List SExpr) (name what : String) : M SExpr :=
   match field? args name with
   | some v => return v
-  | none => throw s!"{what}: missing :{name} field"
+  | none => throwThe Err (.malformed s!"{what}: missing :{name} field")
 
 /-- `(Head args…)` split. -/
 private def headed (e : SExpr) (what : String) : M (String × List SExpr) := do
   match e with
   | .list (.atom h :: args) => return (h, args)
-  | _ => throw s!"{what}: expected a headed list, got {Std.format e}"
+  | _ => throwThe Err (.malformed s!"{what}: expected a headed list, got {Std.format e}")
+
+/-- The arguments of a struct node, which must be headed `head`. -/
+private def struct (e : SExpr) (head : String) : M (List SExpr) := do
+  let (h, args) ← headed e head
+  if h != head then throwThe Err (.malformed s!"expected {head}, got {h}")
+  return args
 
 /-- A payload-free enum node. -/
 private def enumHead (e : SExpr) (what : String) : M String := do
@@ -135,8 +161,7 @@ private def dtName (e : SExpr) : M String := do
 
 /-- `(FunX :path crate::foo::bar)` → the path string. -/
 private def funName (e : SExpr) : M String := do
-  let (h, args) ← headed e "FunX"
-  if h != "FunX" then throw s!"expected FunX, got {h}"
+  let args ← struct e "FunX"
   asAtom (← field args "path" "FunX") "FunX path"
 
 private def mode (e : SExpr) : M Mode := do
@@ -278,8 +303,7 @@ private def datatype (e : SExpr) : M (Option Datatype) := do
     | _ => pure []
   let variantsNode ← field args "variants" "DatatypeX"
   let variants ← (← asList variantsNode "variants").mapM fun vJ => do
-    let (vh, vargs) ← headed vJ "Variant"
-    if vh != "Variant" then throw s!"expected Variant, got {vh}"
+    let vargs ← struct vJ "Variant"
     let vname ← asString (← field vargs "name" "Variant") "variant name"
     let fieldsNode ← field vargs "fields" "Variant"
     let fields ← (← asList fieldsNode "variant fields").mapM fun fJ => do
@@ -293,7 +317,7 @@ private def datatype (e : SExpr) : M (Option Datatype) := do
 
 /-- Best-effort datatype stub: name and type parameters only (used when
     the full parse fails — the stub becomes an abstract Core type). -/
-private def datatypeStub (e : SExpr) : Except String (Option Datatype) := do
+private def datatypeStub (e : SExpr) : M (Option Datatype) := do
   let (span, x) := match e with
     | .list [.atom "@", sp, x] => (sp.asString?.getD "", x)
     | x => ("", x)
@@ -395,8 +419,7 @@ private def disambSuffix (e : SExpr) : M String := do
     `unique_var_name` produces, which is exactly the name a `VarBinder`
     renders with. -/
 private def varIdent (e : SExpr) : M String := do
-  let (h, args) ← headed e "VarIdent"
-  if h != "VarIdent" then throw s!"expected VarIdent, got {h}"
+  let args ← struct e "VarIdent"
   let name ← asString (args[0]?.getD (.atom "")) "VarIdent name"
   match args[1]? with
   | some d => return name ++ (← disambSuffix d)
@@ -510,8 +533,7 @@ private def unOpr (e : SExpr) : M (Option UnOpr) := do
     let v ← asString (← field args "variant" "IsVariant") "variant"
     return some (.isVariant dt v)
   | "Field" =>
-    let (fh, fargs) ← headed (← arg0 "Field") "FieldOpr"
-    if fh != "FieldOpr" then throw s!"expected FieldOpr, got {fh}"
+    let fargs ← struct (← arg0 "Field") "FieldOpr"
     -- `check` says whether reading this field needs a variant test:
     -- `Union` is required for soundness (and has no Core counterpart
     -- here), `Recommends` is advisory, `None` needs nothing.
@@ -741,8 +763,7 @@ private partial def place (e : Exp) : M Place := do
 
 /-- `sst::Dest`. -/
 private def dest (e : SExpr) : M Dest := do
-  let (h, args) ← headed e "Dest"
-  if h != "Dest" then throw s!"expected Dest, got {h}"
+  let args ← struct e "Dest"
   let d ← exp (← field args "dest" "Dest")
   let isInit ← asAtom (← field args "is_init" "Dest") "Dest is_init"
   return { place := ← place d, typ := d.typ, isInit := isInit == "true" }
@@ -852,8 +873,7 @@ private partial def stmLoop (sp : String) (args : List SExpr) : M Stm := do
         throw "loop condition with side effects is outside the ingested fragment"
   let body ← stm (← field args "body" "Loop")
   let invs ← (← asList (← field args "invs" "Loop") "invs").mapM fun i => do
-    let (ih, iargs) ← headed i "LoopInv"
-    if ih != "LoopInv" then throw s!"expected LoopInv, got {ih}"
+    let iargs ← struct i "LoopInv"
     let atEntry ← asAtom (← field iargs "at_entry" "LoopInv") "at_entry"
     let atExit ← asAtom (← field iargs "at_exit" "LoopInv") "at_exit"
     return { atEntry := atEntry == "true", atExit := atExit == "true",
@@ -872,8 +892,7 @@ end
     not read. -/
 private def par (e : SExpr) : M Par := do
   let (_, x) ← spanned e
-  let (h, args) ← headed x "Par"
-  if h != "Par" then throw s!"expected Par, got {h}"
+  let args ← struct x "Par"
   return { name := ← varIdent (← field args "name" "Par"),
            typ := ← typ (← field args "typ" "Par"),
            mode := ← mode (← field args "mode" "Par") }
@@ -885,8 +904,7 @@ private def pars (e : SExpr) (what : String) : M (List Par) := do
 
 /-- `sst::LocalDeclX`. -/
 private def localDecl (e : SExpr) : M LocalDecl := do
-  let (h, args) ← headed e "LocalDecl"
-  if h != "LocalDecl" then throw s!"expected LocalDecl, got {h}"
+  let args ← struct e "LocalDecl"
   let (kh, kargs) ← headed (← field args "kind" "LocalDecl") "LocalDeclKind"
   let mutable? (what : String) : M Bool := do
     return (← asAtom (← field kargs "mutable" what) "mutable") == "true"
@@ -904,9 +922,7 @@ private def localDecl (e : SExpr) : M LocalDecl := do
     and translating one as if it were the function's postcondition would
     misreport what was proved. -/
 private def postCondition (e : SExpr) : M PostCondition := do
-  let (h, args) ← headed e "PostConditionSst"
-  if h != "PostConditionSst" then
-    throw s!"expected PostConditionSst, got {h}"
+  let args ← struct e "PostConditionSst"
   match ← enumHead (← field args "kind" "PostConditionSst")
       "PostConditionKind" with
   | "Ensures" => pure ()
@@ -926,8 +942,7 @@ private def postCondition (e : SExpr) : M PostCondition := do
     the termination check; without it those locals stay unconstrained,
     which weakens only termination reasoning. -/
 private def funcCheck (e : SExpr) : M FuncCheck := do
-  let (h, args) ← headed e "FuncCheckSst"
-  if h != "FuncCheckSst" then throw s!"expected FuncCheckSst, got {h}"
+  let args ← struct e "FuncCheckSst"
   let reqs ← (← asList (← field args "reqs" "FuncCheckSst") "reqs").mapM exp
   let pc ← postCondition (← field args "post_condition" "FuncCheckSst")
   let body ← stm (← field args "body" "FuncCheckSst")
@@ -937,8 +952,7 @@ private def funcCheck (e : SExpr) : M FuncCheck := do
 
 /-- `sst::FuncDeclSst`: the caller-facing contract. -/
 private def funcDecl (e : SExpr) : M FuncDecl := do
-  let (h, args) ← headed e "FuncDeclSst"
-  if h != "FuncDeclSst" then throw s!"expected FuncDeclSst, got {h}"
+  let args ← struct e "FuncDeclSst"
   let reqs ← (← asList (← field args "reqs" "FuncDeclSst") "reqs").mapM exp
   -- `enss` is `(regular, trait-default)`; the default half applies only
   -- to calls the reader already refuses (`is_trait_default`).
@@ -961,14 +975,11 @@ private def function (e : SExpr) : M (Option Function) := do
   let decl ← funcDecl (← field args "decl" "FunctionSst")
   -- `axioms.spec_axioms` is a spec function's definition;
   -- `axioms.proof_exec_axioms` is a `broadcast proof fn`'s conclusion.
-  let (axh, axargs) ← headed (← field args "axioms" "FunctionSst") "FuncAxiomsSst"
-  if axh != "FuncAxiomsSst" then throw s!"expected FuncAxiomsSst, got {axh}"
+  let axargs ← struct (← field args "axioms" "FunctionSst") "FuncAxiomsSst"
   let specBody ← match (← field axargs "spec_axioms" "FuncAxiomsSst") |> option? with
     | none => pure none
     | some sb =>
-      let (sh, sargs) ← headed sb "FuncSpecBodySst"
-      if sh != "FuncSpecBodySst" then
-        throw s!"expected FuncSpecBodySst, got {sh}"
+      let sargs ← struct sb "FuncSpecBodySst"
       -- `decrease_when` restricts where the definition axiom holds; using
       -- the body unconditionally would be unsound for a partial
       -- definition, so it is refused rather than ignored.
@@ -1018,13 +1029,28 @@ private def nodeName (n : SExpr) : String :=
     findName rest
   | _ => "<unnamed>"
 
+/-- Top-level nodes that carry no verification content this front-end
+    uses. Any other head besides `DatatypeX` and `FunctionSst` is
+    malformed: an unknown kind of node might be (or contain) a function
+    or datatype under a new name, so ignoring it is not safe. -/
+private def ignoredTopLevel : List String :=
+  ["trait", "trait_impl", "assoc_type_impl", "group"]
+
+/-- A top-level node that is neither a datatype nor a function must be one
+    of `ignoredTopLevel`. -/
+private def ignorable (n : SExpr) : M Unit := do
+  let (_, x) ← spanned n
+  let (h, _) ← headed x "top-level node"
+  unless ignoredTopLevel.contains h do
+    throwThe Err (.malformed s!"unknown top-level node {h}")
+
 /-- Read one `<module>-sst.vir` log strictly: every top-level
-    `FunctionSst` and `Datatype` node must be within the fragment. Other
-    top-level nodes (`trait`, `trait_impl`, `assoc_type_impl`, `group`)
-    are skipped -- they carry no verification content this front-end
-    uses. -/
+    `FunctionSst` and `Datatype` node must be within the fragment, and
+    the `ignoredTopLevel` nodes are skipped. -/
 private def krate (input : String) : M Krate := do
-  let nodes := (← parseSExprs input).map normalize
+  let nodes ← match parseSExprs input with
+    | .ok ns => pure (ns.map normalize)
+    | .error e => throwThe Err (.malformed e)
   let mut datatypes := []
   let mut functions := []
   for n in nodes do
@@ -1032,6 +1058,8 @@ private def krate (input : String) : M Krate := do
       datatypes := d :: datatypes
     else if let some f ← function n then
       functions := f :: functions
+    else
+      ignorable n
   return { datatypes := datatypes.reverse, functions := functions.reverse }
 
 /-- Whether a top-level node is a `FunctionSst` carrying an
@@ -1057,9 +1085,9 @@ structure Skip where
       obligations were dropped along with it. -/
   droppedCheck : Bool
 
-/-- Lenient ingestion: a parse error is
-    fatal (the file is not an SST log), but a *node* outside the fragment
-    is collected as a `Skip` and skipped. An SST log carries every
+/-- Lenient ingestion: a parse error or a malformed node is fatal (the
+    file is not an SST log this reader understands), but a *node* outside
+    the fragment is collected as a `Skip` and skipped. An SST log carries every
     function the module's verification touched, including `vstd` ones,
     and any single one of them being out of the fragment must not make
     the module's own functions unreachable.
@@ -1080,13 +1108,15 @@ def krateLenient (input : String) :
       else if let some f ← function n then
         return Sum.inr (some f)
       else
+        ignorable n
         return Sum.inl none :
-        Except String (Sum (Option Datatype) (Option Function))) with
+        M (Sum (Option Datatype) (Option Function))) with
     | .ok (.inl (some d)) => datatypes := d :: datatypes
     | .ok (.inr (some f)) => functions := f :: functions
     | .ok _ => pure ()
-    | .error err =>
-      match (datatypeStub n : Except String (Option Datatype)) with
+    | .error (.malformed err) => throw s!"{nodeName n}: {err}"
+    | .error (.outside err) =>
+      match datatypeStub n with
       | .ok (some d) =>
         datatypes := d :: datatypes
         skipped := { name := nodeName n, err := s!"{err} (retained as abstract type)",

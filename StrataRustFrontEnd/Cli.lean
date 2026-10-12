@@ -97,15 +97,16 @@ private def ingestFile (file : String) :
     catch e => exitUserError s!"cannot read {file}: {e}"
   match Reader.krateLenient contents with
   | .error e =>
-    -- A hard reader error means the file is not an SST log at all (the
-    -- S-expressions did not parse); per-node fragment gaps are collected
-    -- in `skipped` instead.
+    -- A hard reader error means the file is not an SST log this reader
+    -- understands (the S-expressions did not parse, or a node does not
+    -- have the shape of the Verus log format it was written against);
+    -- per-node fragment gaps are collected in `skipped` instead.
     exitUserError s!"{file} is not a readable SST log: {e}"
   | .ok (k, skipped) =>
-    -- `krateLenient` only hard-errors when the S-expressions do not parse,
-    -- and plenty of non-SST text parses as S-expressions while declaring
-    -- nothing. Verus emits at least the unit tuple's datatype for any
-    -- module, so an entirely empty ingest means the wrong file was passed.
+    -- Text with no S-expressions at all (an empty file, say) declares
+    -- nothing without tripping `krateLenient`. Verus emits at least the
+    -- unit tuple's datatype for any module, so an entirely empty ingest
+    -- means the wrong file was passed.
     if k.datatypes.isEmpty && k.functions.isEmpty then
       exitUserError s!"no SST declarations found in {file}; is this a \
         `verus --log vir-sst` log?"
