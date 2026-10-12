@@ -74,6 +74,6 @@ translation.
 | `StrataRustFrontEnd/SstToCore.lean` | `Sst.Krate` → `Core.Program`                                                                  |
 | `StrataRustFrontEnd/Cli.lean`       | The `verusIngest` command: SST → Core → SMT                                                   |
 | `StrataVerusIngest.lean`             | Standalone executable wrapping that command                                                   |
-| `StrataRustFrontEndTest/`           | Elaboration-time tests, and the checked-in fixture                                            |
+| `StrataRustFrontEndTest/`           | Elaboration-time tests, and the checked-in fixtures                                           |
 | `StrataRustFrontEndTestExtra/`      | Tests needing SMT solvers                                                                     |
 

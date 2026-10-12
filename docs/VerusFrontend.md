@@ -147,9 +147,9 @@ pipeline, reporting each proof obligation. `--emit-core PATH` writes the
 translated Core surface text instead of verifying.
 
 `StrataRustFrontEndTest/SstToCoreTest.lean` pins the translated Core
-interface of a checked-in real emission, and
-`StrataRustFrontEndTestExtra/SstFixtureVerifyTest.lean` discharges its
-obligations end to end. See *Keeping the fixtures in sync*.
+of checked-in real emissions, and
+`StrataRustFrontEndTestExtra/SstFixtureVerifyTest.lean` checks each one's
+annotated verdict end to end. See *Keeping the fixtures in sync*.
 
 ### Exit codes
 
@@ -216,22 +216,31 @@ the cut and replaced by Strata's pipeline.
 
 ## Keeping the fixtures in sync
 
-Tests are currently minimal. We have just one Rust file that exercises a handful of features.
+Each `StrataRustFrontEndTest/fixtures/<name>.rs` is a minimal Rust file
+exercising one SST shape (its header comment names the shape), and
+`<name>.vir` is an unmodified `verus --log vir-sst` emission for it;
+`StrataRustFrontEndTest/fixtures/regenerate-fixtures.sh` refreshes the
+emissions from the sources (all of them, or the ones named as arguments).
 
-`StrataRustFrontEndTest/fixtures/sst-fixtures.rs` is the source and
-`StrataRustFrontEndTest/fixtures/sst-fixtures-sst.vir` an unmodified `verus --log vir-sst`
-emission for it; `StrataRustFrontEndTest/fixtures/regenerate-fixtures.sh` refreshes the latter
-from the former. 
+Every source declares the verdict `StrataVerusIngest` must reach on it in a
+header line:
 
-Two tests read it:
+```rust
+// expect: proved        (exit code 0)
+// expect: unproved      (exit code 2)
+// expect: unsupported   (exit code 4)
+```
 
-- `StrataRustFrontEndTest/SstToCoreTest.lean` pins the *translated Core
-  interface* (inputs, outputs, contract counts, loop invariant labels), the
-  lowering of a nested l-value write, and that the program type-checks. It
-  needs no solver, so it runs in `lake build`.
-- `StrataRustFrontEndTestExtra/SstFixtureVerifyTest.lean` discharges
-  every obligation and pins the count, which is what catches an obligation
-  set that quietly got smaller or easier.
+Two tests read the fixtures:
 
-Each item in `sst-fixtures.rs` carries a doc comment naming the SST shape
-it exists to exercise.
+- `StrataRustFrontEndTest/SstToCoreTest.lean` checks that every fixture
+  ingests completely and type-checks as Core, and pins the translated Core
+  of selected fixtures (signatures, contracts, loop invariants, l-value
+  write lowering). It needs no solver, so it runs in `lake build`.
+- `StrataRustFrontEndTestExtra/SstFixtureVerifyTest.lean` runs the built
+  `StrataVerusIngest` on every fixture and checks its exit code against the
+  annotation. The `unproved` fixtures are what catch an obligation set that
+  quietly got smaller or easier.
+
+To add a case, write `<name>.rs` with its `expect:` line and run
+`regenerate-fixtures.sh <name>`; both tests pick it up from the directory.
