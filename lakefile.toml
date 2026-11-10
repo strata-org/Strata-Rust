@@ -1,0 +1,46 @@
+name = "StrataRustFrontEnd"
+version = "0.1.0"
+defaultTargets = [
+  "StrataRustFrontEnd",
+  "StrataVerusIngest",
+  # The interface golden is an elaboration-time test, so a plain `lake build`
+  # runs it. Cheap enough here to be worth having on by default.
+  "StrataRustFrontEndTest",
+]
+testDriver = "StrataRustFrontEndTestMain"
+
+[leanOptions]
+warningAsError = true
+
+[[require]]
+name = "Strata"
+git = "https://github.com/strata-org/Strata.git"
+rev = "main"
+
+[[lean_lib]]
+name = "StrataRustFrontEnd"
+
+# The elaboration-time tests read the SST fixtures, so a regenerated
+# fixture must rebuild them.
+[[input_dir]]
+name = "sstFixtures"
+path = "StrataRustFrontEndTest/fixtures"
+text = true
+filter.extension = ["vir"]
+
+[[lean_lib]]
+name = "StrataRustFrontEndTest"
+globs = ["StrataRustFrontEndTest.+"]
+needs = ["sstFixtures"]
+
+[[lean_exe]]
+name = "StrataVerusIngest"
+
+# The `lake test` driver. `needs` lists both libraries because the harness
+# spawns `lean` on files under `StrataRustFrontEndTestExtra/`, which is not
+# a `lean_lib`, so their imports must already be built; and the executable,
+# because the fixture verdict test runs it on every fixture.
+[[lean_exe]]
+name = "StrataRustFrontEndTestMain"
+root = "Scripts.TestMain"
+needs = ["StrataRustFrontEnd", "StrataRustFrontEndTest", "StrataVerusIngest"]
