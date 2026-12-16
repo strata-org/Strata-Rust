@@ -26,7 +26,7 @@ Exit codes follow the shared scheme in `Strata.Cli.Framework`:
 
 | Code | When                                                             |
 |------|------------------------------------------------------------------|
-| 0    | every obligation proved, `--parse-only` finished, or `--emit-core` wrote every declaration |
+| 0    | every obligation proved, `--parse-only` finished, or `--emit-core` or `--emit-boole` wrote every declaration |
 | 1    | bad arguments, or a file that is not an SST log                  |
 | 2    | verification completed and found unproved obligations            |
 | 3    | a declaration not translated, a broken invariant in the translation, or a verifier crash |
@@ -101,6 +101,26 @@ private def ingestFile (file : String) :
         `verus --log vir-sst` log?"
     return (k, skipped)
 
+/-- The language `--emit-core` and `--emit-boole` write a program in. Boole's
+    grammar includes Core's, so both write the declarations Core's printer
+    renders; only the header differs. -/
+private structure EmitAs where
+  /-- The dialect the program's header names. -/
+  dialect : String
+  /-- How a file written is reported. -/
+  title : String
+
+private def EmitAs.core : EmitAs := { dialect := "Core", title := "Strata Core" }
+private def EmitAs.boole : EmitAs := { dialect := "Boole", title := "Boole" }
+
+/-- The text of `prog` under `lang`'s header. -/
+private def EmitAs.format (lang : EmitAs) (prog : Core.Program) : IO String := do
+  let text := toString (Strata.Core.formatProgram prog)
+  let header := "program Core;"
+  unless text.startsWith header do
+    exitInternalError s!"Core's printer did not start the program with `{header}`"
+  return s!"program {lang.dialect};" ++ toString (text.drop header.length)
+
 def verusIngestCommand : _root_.Command where
   name := "verusIngest"
   args := ["file"]
@@ -115,6 +135,9 @@ def verusIngestCommand : _root_.Command where
     { name := "emit-core",
       help := "Translate to Strata Core (pre-transformation) and write the Core surface text to <file> instead of verifying, so it can be fed to other Core consumers. A module whose width is either 32 or 64 bits (no `global size_of usize`) is translated at each: the 32-bit program goes to <file>.32 and the 64-bit one to <file>.64, and an existing <file> is removed, so that no stale program is read from it. A module of one width goes to <file>. Each file written is reported as `wrote Strata Core to <path>`.",
       takesArg := .arg "file" },
+    { name := "emit-boole",
+      help := "Like --emit-core, but write the program as a Boole program (`program Boole;`), so it can be read by the tools of the Boole dialect (https://github.com/strata-org/Strata-Boole). Boole's grammar includes Core's, so the declarations are the ones --emit-core writes. The files are named as for --emit-core, and each file written is reported as `wrote Boole to <path>`.",
+      takesArg := .arg "file" },
     { name := "vc-dir",
       help := "Store the generated verification conditions in <dir>. A module verified at both widths stores each width's in a subdirectory of its own, <dir>/32 and <dir>/64.",
       takesArg := .arg "dir" },
@@ -127,7 +150,11 @@ def verusIngestCommand : _root_.Command where
     let only? := pflags.getString "only"
     let vcDir? := pflags.getString "vc-dir"
     let solver := (pflags.getString "solver").getD Core.defaultSolver
-    let emitCore? := pflags.getString "emit-core"
+    let emit? ← match pflags.getString "emit-core", pflags.getString "emit-boole" with
+      | some _, some _ => exitUserError "--emit-core and --emit-boole cannot be combined"
+      | some p, none => pure (some (p, EmitAs.core))
+      | none, some p => pure (some (p, EmitAs.boole))
+      | none, none => pure none
     let (k, skipped) ← ingestFile v[0]
     -- The log's `arch_word_bits`: a module with no `global size_of usize`
     -- is verified at 32 and at 64 bits, since Verus leaves the width open.
@@ -257,8 +284,8 @@ def verusIngestCommand : _root_.Command where
           IO.println s!"tool error: {n} was not translated, so it is not \
             verified: {e}"
         return (t.prog, t.skipped)
-    match emitCore? with
-    | some outPath =>
+    match emit? with
+    | some (outPath, lang) =>
       -- One program per width the module is verified at: `<file>` for a
       -- module of one width, `<file>.32` and `<file>.64` for one of either.
       -- `<file>` is not written then, so one from an earlier run is removed:
@@ -269,15 +296,15 @@ def verusIngestCommand : _root_.Command where
       for width in widths do
         let path := if widths.length > 1 then s!"{outPath}.{width}" else outPath
         let (prog, skips) ← translate width
-        IO.FS.writeFile path (toString (Strata.Core.formatProgram prog))
-        IO.println s!"wrote Strata Core to {path}"
+        IO.FS.writeFile path (← lang.format prog)
+        IO.println s!"wrote {lang.title} to {path}"
         for (n, _) in skips do
           unless skippedNames.contains n do skippedNames := skippedNames ++ [n]
       -- A file lacks the skipped declarations' bodies and obligations, so
       -- it is incomplete: the same tool error the verify path reports.
       unless skippedNames.isEmpty do
         exitInternalError s!"{skippedNames.length} declaration(s) not translated; \
-          the Core written is incomplete"
+          the {lang.dialect} written is incomplete"
       return
     | none => pure ()
     let mut failed := 0

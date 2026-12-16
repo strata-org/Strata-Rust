@@ -4,6 +4,10 @@
   SPDX-License-Identifier: Apache-2.0 OR MIT
 -/
 
+import Strata.Languages.Core
+import StrataDDM
+import StrataDDM.BuiltinDialects
+
 /-! ## End-to-end: every SST fixture gets its annotated verdict
 
 Each `StrataRustFrontEndTest/fixtures/<name>.rs` declares the verdict
@@ -28,7 +32,9 @@ and stderr). So a failure a negative fixture expects is still caught if it
 regresses to one width. Text for one width's section alone is a
 `// expect-output (<n>-bit): <text>` line. Each `proved` and `unproved` fixture
 is also run with `--only` on each of its functions (`checkOnly`), and `--emit-core` is
-checked to write one program per width (`checkEmitCore`), and `--vc-dir`
+checked to write one program per width (`checkEmitCore`), one that Core reads
+back (`checkEmitReadsBack`), `--emit-boole` to write
+the same programs under a Boole header (`checkEmitBoole`), and `--vc-dir`
 to store each width's VCs apart (`checkVcDir`). This test runs the built executable on
 every fixture — the exact path a user takes, including the CLI's pruning
 and skip handling — and fails on any other exit code. It lives here rather
@@ -334,6 +340,67 @@ private def checkEmitCore : IO (Option String) := do
       not {out} alone:\n{exact.stdout}{exact.stderr}"
   return none
 
+/-- Core reads back the program `--emit-core` writes. Checked on
+    `external_trait_extension`, whose program applies a datatype's tester:
+    a function Core's grammar names after the datatype's declaration, so a
+    tester the translation names otherwise is not found. `none` if so. -/
+private def checkEmitReadsBack : IO (Option String) := do
+  let dir : System.FilePath := ".lake" / "build" / "emit-reads-back"
+  if ← dir.pathExists then IO.FS.removeDirAll dir
+  IO.FS.createDirAll dir
+  let name := "external_trait_extension"
+  let out := (dir / s!"{name}.core").toString
+  let args := #[(logDir / s!"{name}.vir").toString, "--emit-core", out]
+  let r ← IO.Process.output { cmd := ingestExe.toString, args }
+  unless r.exitCode == 0 do
+    return some s!"{name}: --emit-core exited with {r.exitCode}:\n{r.stdout}{r.stderr}"
+  let dialects := StrataDDM.Elab.LoadedDialects.ofDialects! #[StrataDDM.initDialect, Strata.Core]
+  let fm ← StrataDDM.DialectFileMap.new dialects
+  for width in [".32", ".64"] do
+    let path := s!"{out}{width}"
+    let text ← IO.FS.readFile path
+    unless (text.splitOn "..is").length > 1 do
+      return some s!"{name}: {path} applies no tester, so it does not check how one is named"
+    try
+      match ← StrataDDM.readStrataText fm path text.toUTF8 with
+      | .program _ => pure ()
+      | .dialect _ => return some s!"{name}: {path} reads back as a dialect"
+    catch e =>
+      return some s!"{name}: Core does not read {path} back:\n{e}"
+  return none
+
+/-- `--emit-boole <file>` writes, for every width, the program `--emit-core`
+    writes, with the header `program Boole;` in place of `program Core;`,
+    and reports each file as `wrote Boole to <path>`. Checked on
+    `arch_either_wrong` (two widths) and `arch_32` (one). `none` if so. -/
+private def checkEmitBoole : IO (Option String) := do
+  let dir : System.FilePath := ".lake" / "build" / "emit-boole"
+  if ← dir.pathExists then IO.FS.removeDirAll dir
+  IO.FS.createDirAll dir
+  for (name, suffixes) in [("arch_either_wrong", [".32", ".64"]), ("arch_32", [""])] do
+    let log := (logDir / s!"{name}.vir").toString
+    let core := (dir / s!"{name}.core").toString
+    let boole := (dir / s!"{name}.boole").toString
+    let c ← IO.Process.output { cmd := ingestExe.toString, args := #[log, "--emit-core", core] }
+    let b ← IO.Process.output { cmd := ingestExe.toString, args := #[log, "--emit-boole", boole] }
+    unless c.exitCode == 0 && b.exitCode == 0 do
+      return some s!"{name}: --emit-core exited with {c.exitCode} and --emit-boole with \
+        {b.exitCode}:\n{b.stdout}{b.stderr}"
+    for s in suffixes do
+      unless (b.stdout.splitOn s!"wrote Boole to {boole}{s}\n").length > 1 do
+        return some s!"{name}: --emit-boole does not report {boole}{s}:\n{b.stdout}"
+      let coreText ← IO.FS.readFile s!"{core}{s}"
+      let booleText ← IO.FS.readFile s!"{boole}{s}"
+      let expected := "program Boole;" ++ toString (coreText.drop "program Core;".length)
+      unless coreText.startsWith "program Core;" && booleText == expected do
+        return some s!"{name}: {boole}{s} is not the Core program under a Boole header"
+  let args := #[(logDir / "arch_32.vir").toString, "--emit-core", (dir / "x").toString,
+    "--emit-boole", (dir / "y").toString]
+  let both ← IO.Process.output { cmd := ingestExe.toString, args }
+  unless both.exitCode == 1 do
+    return some s!"--emit-core with --emit-boole exited with {both.exitCode}, not 1"
+  return none
+
 /-- `--vc-dir <dir>` on `arch_either_wrong` (`Either32Or64`) stores each
     width's VCs in a subdirectory of its own: `<dir>/32` holds the VC of
     the assert at line 17, which fails only at 32 bits, and `<dir>/64` the
@@ -397,6 +464,8 @@ private def check : IO Unit := do
     throw (IO.userError s!"{failures.size} of {names.size} fixture(s) \
       did not get their verdict:\n{String.intercalate "\n" failures.toList}")
   if let some f ← checkEmitCore then throw (IO.userError f)
+  if let some f ← checkEmitReadsBack then throw (IO.userError f)
+  if let some f ← checkEmitBoole then throw (IO.userError f)
   if let some f ← checkVcDir then throw (IO.userError f)
   let onlyTasks ← names.qsort (· < ·) |>.mapM fun n => IO.asTask (checkOnly n)
   let mut onlyFailures : Array String := #[]

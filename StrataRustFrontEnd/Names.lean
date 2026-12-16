@@ -1106,9 +1106,11 @@ has exactly one, which no name above has. -/
   ⟨frame c.toks ++ "." ++ String.ofList (escL f.toList), ()⟩
 
 /-- The tester of constructor `ctor` of the datatype of sort `sort`:
-    `D..is!<ctor>`. A field name contains no `!` after its first token, so
-    this is no selector. -/
-@[expose] def tester (sort ctor : Ident) : String := s!"{sort.name}..is!{ctor.name}"
+    `D..is<ctor>`, the name Core's grammar derives for it from the
+    declaration, so that the printed program reads back. A constructor's
+    name has a `!` after its first token and a field name has none, so this
+    is no selector. -/
+@[expose] def tester (sort ctor : Ident) : String := s!"{sort.name}..is{ctor.name}"
 
 /-- The unchecked selector of field `f` of variant `v` of a Verus datatype
     (or the `&mut` pair) of sort `sort`. -/
