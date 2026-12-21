@@ -152,7 +152,10 @@ pipeline, reporting each proof obligation. `--emit-core PATH` writes the
 translated Core surface text instead of verifying: to `PATH` for a module of
 one width, and to `PATH.32` and `PATH.64` for one verified at both, removing
 any existing `PATH` (see `usize`/`isize` under *The supported fragment*).
-`--vc-dir DIR` stores the verification conditions in `DIR`, or, for a module
+`--emit-boole PATH` writes the same files as a program of the
+[Boole](https://github.com/strata-org/Strata-Boole) dialect, whose grammar
+includes Core's: the declarations are Core's, under the header
+`program Boole;`. `--vc-dir DIR` stores the verification conditions in `DIR`, or, for a module
 verified at both widths, in `DIR/32` and `DIR/64`.
 
 `StrataRustFrontEndTest/SstToCoreTest.lean` checks that checked-in real

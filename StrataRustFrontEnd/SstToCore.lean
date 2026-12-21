@@ -4639,8 +4639,9 @@ def procedureOf (ab : Nat) (dts : String → Option Datatype)
       ((Label.ensures nm i).name,
         ({ expr := q.1, attr := ensAttr, md := mdOf q.2.span } :
           Core.Procedure.Check))) ++ extension
-  let body : List Core.Statement ← match f.check with
-    | none => pure []
+  -- No body in SST is no body in Core, so a call to it goes by its contract.
+  let body : Core.Procedure.Body ← match f.check with
+    | none => pure .abstract
     | some chk =>
       let muts := mutParams f
       let cur : VarPos := fun v => if muts.contains v then runId v else vid v
@@ -4649,14 +4650,14 @@ def procedureOf (ab : Nat) (dts : String → Option Datatype)
       let ctx : Ctx :=
         { ab, env, dts, cur, isProc, ensAsserts,
           ret := if isUnitRet f.ret.typ then none else some (vid f.ret.name) }
-      pure ((← localDecls f chk) ++ (← stm ctx chk.body))
+      pure (.structured ((← localDecls f chk) ++ (← stm ctx chk.body)) false)
   return { header := { name := cid header,
                        -- Nothing is polymorphic at the Core level any more: every type
                        -- argument is `Poly`, so no type variable survives.
                        typeArgs := [],
                        inputs := inputs, outputs := outputs },
            spec := { preconditions, postconditions },
-           body := .structured body false }
+           body }
 
 /-- Translate a spec function to a Core (pure) function: uninterpreted
     when it has no definition (`uninterp spec fn`), definitional
@@ -4829,7 +4830,7 @@ private def stubProcs (k : KrateIx) (declared : String → Bool) :
                     [((Label.stubUnknownRequires name).name,
                       ({ expr := .false verusLoc } : Core.Procedure.Check))],
                   postconditions := [] },
-        body := .structured [] false } ∅
+        body := .abstract } ∅
 
 /-! ## Ordering and axioms -/
 
