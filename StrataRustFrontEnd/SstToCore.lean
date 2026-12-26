@@ -1441,6 +1441,18 @@ private def usesMutRef : Typ → Bool
     (args.attach.any fun ⟨a, _⟩ => usesMutRef a) || usesMutRef ret
   | .bool | .int _ | .typParam _ | .constInt _ => false
 
+/-! ### Clips
+
+A clip to `nat`, to `char` or to a signed width reads its operand more than
+once. Clips nest (a sum of `nat`s clips at every `+`), so writing the
+operand out at each place would make the term exponential in the depth of
+the nesting. Each is therefore a function of the prelude, applied to the
+operand once. -/
+
+private def natClipName : Ident := .prelude .natClip
+private def charClipName : Ident := .prelude .charClip
+private def signedWrapName : Ident := .prelude .signedWrap
+
 /-- `if e < lo then lo else e`. -/
 private def clampBelow (lo : Int) (e : Core.Expression.Expr) : Core.Expression.Expr :=
   .ite verusLoc (numBin .Lt e (.intConst verusLoc lo)) (.intConst verusLoc lo) e
@@ -1463,13 +1475,37 @@ private def charClamp (e : Core.Expression.Expr) : Core.Expression.Expr :=
     .ite verusLoc (numBin .Lt (.intConst verusLoc hi) e) (.intConst verusLoc hi) <|
       .ite verusLoc inGap (.intConst verusLoc (surrogateLo - 1)) e
 
+/-- The three clip functions:
+    * `nat_clip(x) = if x < 0 then 0 else x`
+    * `char_clip(x)`, which is `charClamp`
+    * `signed_wrap(x, n)`, for `x` in `[0, n)`: `x` in the lower half of the range and
+      `x - n` in the upper half. -/
+private def clipDecls : List Core.Decl :=
+  let x : Core.Expression.Expr := .fvar verusLoc (gid .x) none
+  let n : Core.Expression.Expr := .fvar verusLoc (gid .n) none
+  let fn := fun (name : Ident) (inputs : List Gen) (body : Core.Expression.Expr) =>
+    Core.Decl.func
+      { name := name.cid, typeArgs := [], isConstr := false,
+        inputs := inputs.map fun b => (gid b, .int), output := .int,
+        body := some body } ∅
+  [ fn natClipName [.x] (clampBelow 0 x),
+    fn charClipName [.x] (charClamp x),
+    fn signedWrapName [.x, .n]
+      (.ite verusLoc (numBin .Lt (numBin .Add x x) n) x (numBin .Sub x n)) ]
+
+/-- `e` clipped to `nat`. -/
+private def natClip (e : Core.Expression.Expr) : Core.Expression.Expr :=
+  callFn natClipName [e]
+
+/-- `e` clipped to `char`. -/
+private def charClip (e : Core.Expression.Expr) : Core.Expression.Expr :=
+  callFn charClipName [e]
+
 /-- Signed truncation to `b` bits: with `r := iv mod 2^b` (euclidean, non-negative),
     the value is `r` below the sign boundary and `r - 2^b` above it. -/
 private def signedWrap (iv : Core.Expression.Expr) (b : Nat) : Core.Expression.Expr :=
-  let m : Int := 2 ^ b
-  let r := numBin .Mod iv (.intConst verusLoc m)
-  .ite verusLoc (numBin .Lt r (.intConst verusLoc (2 ^ (b - 1)))) r
-    (numBin .Sub r (.intConst verusLoc m))
+  let m : Core.Expression.Expr := .intConst verusLoc (2 ^ b)
+  callFn signedWrapName [numBin .Mod iv m, m]
 
 /-! ## Expressions -/
 
@@ -2716,8 +2752,8 @@ private def unary (ab : Nat) (env : TEnv) (cur : VarPos) (op : UnOp) (a : Exp) :
     let iv ← expr ab env cur a
     match range with
     | .int => return iv
-    | .nat => return clampBelow 0 iv
-    | .char => return charClamp iv
+    | .nat => return natClip iv
+    | .char => return charClip iv
     | .u b => return numBin .Mod iv (.intConst verusLoc (2 ^ b))
     | .usize => return numBin .Mod iv (.intConst verusLoc (2 ^ ab))
     | .i b => return signedWrap iv b
@@ -3410,6 +3446,62 @@ private def usesIntBoundStm : Stm → Bool
       usesIntBoundStm b ||
       (invs.attach.any fun ⟨i, _⟩ => usesIntBoundExp i.inv) ||
       (decs.attach.any fun ⟨e, _⟩ => usesIntBoundExp e)
+    | .noop _ | .breakOrContinue _ _ _ => false
+
+/-- Does an expression clip to `nat`, to `char` or to a signed width? Those
+    are the clips the prelude has a function for (`clipDecls`). -/
+private def usesClipExp : Exp → Bool
+  | .mk _ _ x =>
+    match x with
+    | .unary (.clip r) e =>
+      (match r with
+       | .nat | .char | .i _ | .isize => true
+       | _ => false) || usesClipExp e
+    | .binary _ l r | .binaryOpr _ l r => usesClipExp l || usesClipExp r
+    | .unary _ e | .unaryOpr _ e | .loc e | .lambda _ e => usesClipExp e
+    | .ite a b c => usesClipExp a || usesClipExp b || usesClipExp c
+    | .call _ _ args | .callReqEns _ _ args =>
+      args.attach.any fun ⟨a, _⟩ => usesClipExp a
+    | .callLambda f args =>
+      usesClipExp f || args.attach.any fun ⟨a, _⟩ => usesClipExp a
+    | .ctor _ _ args => usesClipExpPairs args
+    | .letBind bs b => usesClipExpPairs bs || usesClipExp b
+    | .quant _ _ b ts _ =>
+      usesClipExp b || ts.attach.any fun ⟨t, _⟩ => usesClipExp t
+    | _ => false
+
+/-- `usesClipExp` over a named-field payload (see `callsInExpPairs`). -/
+private def usesClipExpPairs : List (String × Exp) → Bool
+  | [] => false
+  | (_, e) :: rest => usesClipExp e || usesClipExpPairs rest
+
+/-- `usesClipExp` over the indices of an l-value. -/
+private def usesClipPlace : Place → Bool
+  | .local _ => false
+  | .deref b | .field _ _ _ b => usesClipPlace b
+  | .index b i => usesClipPlace b || usesClipExp i
+
+/-- Does a statement clip to `nat`, to `char` or to a signed width? -/
+private def usesClipStm : Stm → Bool
+  | .mk _ x =>
+    match x with
+    | .assert e | .assume e => usesClipExp e
+    | .assign l r => usesClipPlace l.place || usesClipExp r
+    | .ret r _ => (r.attach.map fun ⟨e, _⟩ => usesClipExp e).getD false
+    | .call _ _ _ args dest =>
+      (args.attach.any fun ⟨a, _⟩ => usesClipExp a) ||
+        (dest.map fun d => usesClipPlace d.place).getD false
+    | .block ss => ss.attach.any fun ⟨s, _⟩ => usesClipStm s
+    | .ite c t e =>
+      usesClipExp c || usesClipStm t ||
+        (e.attach.map fun ⟨s, _⟩ => usesClipStm s).getD false
+    | .deadEnd b => usesClipStm b
+    | .loop _ _ pre cnd b invs decs _ =>
+      (pre.attach.any fun ⟨s, _⟩ => usesClipStm s) ||
+      (cnd.attach.map fun ⟨e, _⟩ => usesClipExp e).getD false ||
+      usesClipStm b ||
+      (invs.attach.any fun ⟨i, _⟩ => usesClipExp i.inv) ||
+      (decs.attach.any fun ⟨e, _⟩ => usesClipExp e)
     | .noop _ | .breakOrContinue _ _ _ => false
 
 /-- Which extensional-equality depths an expression uses. -/
@@ -6926,6 +7018,11 @@ def translateKrate (k : Krate) (ab : Nat)
       (f.check.map (fun c => usesIntBoundStm c.body)).getD false
   let intBounds : List Core.Decl :=
     if anyIntBound then intBoundDecls else []
+  -- The clip functions, declared only when used.
+  let anyClip := k.functions.any fun f =>
+    (exprsOf f).any usesClipExp ||
+      (f.check.map (fun c => usesClipStm c.body)).getD false
+  let clips : List Core.Decl := if anyClip then clipDecls else []
   -- Ambient bitwise operators (uninterpreted), declared only when used.
   let anyBits := k.functions.any fun f =>
     (exprsOf f).any usesBitsExp ||
@@ -7079,7 +7176,7 @@ def translateKrate (k : Krate) (ab : Nat)
     | _ => false
   let lost := closureLost ++ implLost ++ fnOnceLost ++ axLost ++ defLost ++
     declLost
-  return { prog := { decls := tyDecls ++ fnDefDecls ++ specFnAll ++ polyAll ++ seqAll ++ ptrDecl ++ assocDecls ++ hasAx ++ specFnExt ++ sizedDecls ++ sizedAxioms ++ ptrAx ++ undeclTraits ++ traitAll ++ assocAll ++ implWitnesses ++ reqEnsDecls ++ heightAll ++ intBounds ++ closureDecl ++ bitOpDecls ++ extEqDecls ++ extEqAxioms ++ stubF ++ funcDecls ++ resultTyping ++ closureAx ++ defAxioms ++ axioms ++ implAxioms ++ fnOnceAx ++ stubP ++
+  return { prog := { decls := tyDecls ++ fnDefDecls ++ specFnAll ++ polyAll ++ seqAll ++ ptrDecl ++ assocDecls ++ hasAx ++ specFnExt ++ sizedDecls ++ sizedAxioms ++ ptrAx ++ undeclTraits ++ traitAll ++ assocAll ++ implWitnesses ++ reqEnsDecls ++ heightAll ++ intBounds ++ clips ++ closureDecl ++ bitOpDecls ++ extEqDecls ++ extEqAxioms ++ stubF ++ funcDecls ++ resultTyping ++ closureAx ++ defAxioms ++ axioms ++ implAxioms ++ fnOnceAx ++ stubP ++
               procDecls },
            demoted := lost.filterMap (·.1) ++ closureNotes ++ stubFNotes ++
              stubPNotes,
