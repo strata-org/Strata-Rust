@@ -100,6 +100,7 @@ inductive Prelude where
   | extEq | extEqDeep
   | bitAnd | bitOr | bitXor | bitShl | bitShlSigned | bitShr
   | seqUpdate | pow2 | unsignedMax | signedMin | signedMax
+  | natClip | charClip | signedWrap
   | heightFn | heightLt | heightOrder | heightRecFun
   | sizedBound | metaSizedBound
   | callRequires | callEnsures
@@ -621,6 +622,9 @@ inductive Word where
   | .unsignedMax => "unsigned_max"
   | .signedMin => "signed_min"
   | .signedMax => "signed_max"
+  | .natClip => "nat_clip"
+  | .charClip => "char_clip"
+  | .signedWrap => "signed_wrap"
   | .heightFn => "height"
   | .heightLt => "height_lt"
   | .heightOrder => "height_order"
@@ -645,7 +649,8 @@ inductive Word where
 @[expose] def Prelude.all : List Prelude :=
   [.poly, .verusType, .mutRef, .mutRefCtor, .height, .hasType, .hasResolved, .extEq,
    .extEqDeep, .bitAnd, .bitOr, .bitXor, .bitShl, .bitShlSigned, .bitShr, .seqUpdate, .pow2,
-   .unsignedMax, .signedMin, .signedMax, .heightFn, .heightLt, .heightOrder, .heightRecFun,
+   .unsignedMax, .signedMin, .signedMax, .natClip, .charClip, .signedWrap,
+   .heightFn, .heightLt, .heightOrder, .heightRecFun,
    .sizedBound, .metaSizedBound, .callRequires, .callEnsures, .pointeeMetadata,
    .heightOrderReflexive, .heightOrderAntisymmetric, .heightOrderTransitive, .heightLtIsStrict,
    .heightLtInt, .seqUpdateLength, .seqUpdateSame, .seqUpdateOther, .pointeeMetadataSlice,
