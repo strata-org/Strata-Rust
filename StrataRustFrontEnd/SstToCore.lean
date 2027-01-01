@@ -6902,6 +6902,11 @@ def translateKrate (k : Krate) (ab : Nat)
     match r with | .error e => some (lose n e) | .ok _ => none
   let closureFailed := closureTry.filterMap fun (n, r) =>
     match r with | .error _ => some n | .ok _ => none
+  -- Whether a clip function is used, read before the contracts are dropped:
+  -- `fnOnceAxioms` still translates the contract `sigs` holds.
+  let anyClip := k.functions.any fun f =>
+    (exprsOf f).any usesClipExp ||
+      (f.check.map (fun c => usesClipStm c.body)).getD false
   let k := { k.toKrate with functions := k.functions.map fun (f : Function) =>
     if closureFailed.contains f.name then contractless f else f }.index
   let closureRaw : List (List Core.Decl × List Core.Decl × Option String) :=
@@ -7019,9 +7024,6 @@ def translateKrate (k : Krate) (ab : Nat)
   let intBounds : List Core.Decl :=
     if anyIntBound then intBoundDecls else []
   -- The clip functions, declared only when used.
-  let anyClip := k.functions.any fun f =>
-    (exprsOf f).any usesClipExp ||
-      (f.check.map (fun c => usesClipStm c.body)).getD false
   let clips : List Core.Decl := if anyClip then clipDecls else []
   -- Ambient bitwise operators (uninterpreted), declared only when used.
   let anyBits := k.functions.any fun f =>
